@@ -8,6 +8,11 @@ type AccessEventRow = {
   created_at: string
 }
 
+type PageAccessEventRow = {
+  visitor_id: string | null
+  created_at: string
+}
+
 export async function recordSiteAccess(input: {
   pathname: string
   visitorId?: string | null
@@ -99,5 +104,60 @@ export async function getSiteAccessSummary() {
     uniqueVisitors30Days,
     topPages,
     byRole,
+  }
+}
+
+export async function getPageAccessSummary(pathnameInput: string) {
+  const pathname = String(pathnameInput || "").trim()
+  if (!pathname.startsWith("/")) {
+    throw new Error("Caminho de página inválido.")
+  }
+
+  const supabase = getSupabaseServerClient()
+  const visitors = new Set<string>()
+  const from7Days = new Date()
+  from7Days.setDate(from7Days.getDate() - 7)
+
+  let totalAccesses = 0
+  let accesses7Days = 0
+  let offset = 0
+  const pageSize = 1000
+
+  while (true) {
+    const { data, error } = await supabase
+      .from("site_access_events")
+      .select("visitor_id, created_at")
+      .eq("pathname", pathname)
+      .order("created_at", { ascending: true })
+      .range(offset, offset + pageSize - 1)
+
+    if (error) {
+      throw new Error(error.message)
+    }
+
+    const events = (data ?? []) as PageAccessEventRow[]
+    totalAccesses += events.length
+
+    for (const event of events) {
+      if (event.visitor_id) {
+        visitors.add(event.visitor_id)
+      }
+      if (new Date(event.created_at) >= from7Days) {
+        accesses7Days += 1
+      }
+    }
+
+    if (events.length < pageSize) {
+      break
+    }
+
+    offset += pageSize
+  }
+
+  return {
+    pathname,
+    totalAccesses,
+    uniqueVisitors: visitors.size,
+    accesses7Days,
   }
 }

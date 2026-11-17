@@ -5,7 +5,7 @@ import { listEmployeeRecords } from "@/lib/cadastro-repository"
 import { workflowStatusLabels, type WorkflowStatus } from "@/lib/employee-form-config"
 import { LogoutButton } from "@/components/logout-button"
 import { getCurrentSession } from "@/lib/auth-session"
-import { getSiteAccessSummary } from "@/lib/site-analytics"
+import { getPageAccessSummary, getSiteAccessSummary } from "@/lib/site-analytics"
 import { getEventUserAdminSummary } from "@/lib/event-history"
 import { getReceiptAnalysisAdminSummary } from "@/lib/receipt-access"
 import { getSubscriberRecord } from "@/lib/subscriber-repository"
@@ -44,13 +44,14 @@ export default async function PainelPage() {
           clientId: session.clientId,
         })
 
-  const [accessSummary, eventUserSummary, receiptAnalysisSummary] = session.role === "palsys_admin"
+  const [accessSummary, eventUserSummary, receiptAnalysisSummary, blackNovemberSummary] = session.role === "palsys_admin"
     ? await Promise.all([
         getSiteAccessSummary(),
         getEventUserAdminSummary(),
         getReceiptAnalysisAdminSummary(),
+        getPageAccessSummary("/black-november"),
       ])
-    : [null, null, null]
+    : [null, null, null, null]
 
   const funcoes =
     session.role === "palsys_admin"
@@ -377,6 +378,38 @@ export default async function PainelPage() {
                 Visão simples para acompanhar o volume de acessos e as páginas mais visitadas.
               </p>
             </div>
+
+            {blackNovemberSummary ? (
+              <article className="mt-6 overflow-hidden rounded-2xl border border-yellow-300 bg-gradient-to-r from-yellow-50 to-orange-50">
+                <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-[0.18em] text-orange-700">Campanha em destaque</p>
+                    <h3 className="mt-1 text-xl font-bold text-slate-900">Black November</h3>
+                    <p className="mt-1 text-sm text-slate-600">Dados acumulados desde a publicação da página.</p>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="rounded-xl bg-white px-4 py-3 text-center shadow-sm">
+                      <p className="text-xs font-semibold text-slate-500">Acessos totais</p>
+                      <p className="mt-1 text-2xl font-black text-slate-900">{blackNovemberSummary.totalAccesses}</p>
+                    </div>
+                    <div className="rounded-xl bg-white px-4 py-3 text-center shadow-sm">
+                      <p className="text-xs font-semibold text-slate-500">Pessoas</p>
+                      <p className="mt-1 text-2xl font-black text-slate-900">{blackNovemberSummary.uniqueVisitors}</p>
+                    </div>
+                    <div className="rounded-xl bg-white px-4 py-3 text-center shadow-sm">
+                      <p className="text-xs font-semibold text-slate-500">Últimos 7 dias</p>
+                      <p className="mt-1 text-2xl font-black text-slate-900">{blackNovemberSummary.accesses7Days}</p>
+                    </div>
+                  </div>
+                  <Link
+                    href="/black-november"
+                    className="inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white transition hover:bg-slate-700"
+                  >
+                    Abrir página
+                  </Link>
+                </div>
+              </article>
+            ) : null}
 
             <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
               <article className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
