@@ -55,6 +55,7 @@ function getVideoUrl(ref: string) {
   if (ref === "buscador-xml-001") return "https://www.youtube.com/watch?v=LCkGH_FFKvc"
   if (ref === "dre-001") return "https://www.youtube.com/watch?v=EJy_oIlakBw"
   if (ref === "fgts-001") return "https://www.youtube.com/watch?v=ZSXg0CbXK_A"
+  if (ref === "conversor-ponto-001") return "https://www.youtube.com/watch?v=OWP3Y7ZfnQE"
   if (ref === "dctfweb-integra-001") return "https://www.youtube.com/watch?v=IkpKPZHazCk"
   if (ref === "funcionarios-001") return "https://www.youtube.com/watch?v=pS2A4BsltPA"
   if (ref === "pdf-monitor-001") return "https://www.youtube.com/watch?v=PwCItzETcg4"
@@ -72,6 +73,11 @@ function getVideoEmbedUrl(ref: string) {
 }
 
 const productHighlights: Record<string, string[]> = {
+  "conversor-ponto-001": [
+    "Lê arquivos de ponto e resumos de folha em PDF Secullum, Excel, CSV ou TXT.",
+    "Relaciona os códigos dos funcionários e dos eventos aos cadastros do Contmatic.",
+    "Valida pendências, permite revisar os lançamentos e gera o TXT pronto para importação.",
+  ],
   "auditor-integrado-credits": [
     "Cruza Folha, Fiscal, impostos e Contabilidade na mesma auditoria.",
     "Consome um crédito somente na primeira análise de cada empresa e competência.",

@@ -81,6 +81,7 @@ function mapearProdutoParaServidor(produtoRef: string) {
   const mapa: Record<string, string> = {
     "dre-001": "10",
     "fgts-001": "12",
+    "conversor-ponto-001": "23",
     "ecac-001": "13",
     "dctfweb-integra-001": "14",
     "whats-001": "9",

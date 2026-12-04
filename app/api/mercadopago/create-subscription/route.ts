@@ -4,6 +4,7 @@ import { salvarAssinatura } from "@/lib/assinaturas-store"
 const PRODUTOS_LIBERADOS = new Set([
   "dctfweb-integra-001",
   "fgts-001",
+  "conversor-ponto-001",
   "whats-001",
   "email-001",
   "central-documentos-001",

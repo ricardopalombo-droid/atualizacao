@@ -60,6 +60,15 @@ export const PRODUTOS: ProdutoSite[] = [
     status: "disponivel",
   },
   {
+    nome: "PalSys Conversor de Ponto Eletrônico",
+    preco: 119.9,
+    ref: "conversor-ponto-001",
+    descricao:
+      "Transforme arquivos de ponto eletrônico e resumos de folha em um TXT pronto para importar os eventos mensais no Contmatic. Relacione funcionários e eventos, revise pendências e gere o arquivo com segurança e agilidade.",
+    icone: FileSpreadsheet,
+    status: "disponivel",
+  },
+  {
     nome: "PalSys - Consulta DCTFWeb - Integra Contador",
     preco: 39.9,
     ref: "dctfweb-integra-001",

@@ -28,6 +28,7 @@ export default function PalSysAssinaturaPage() {
     if (ref === "buscador-xml-001") return "LCkGH_FFKvc"
     if (ref === "dre-001") return "EJy_oIlakBw"
     if (ref === "fgts-001") return "ZSXg0CbXK_A"
+    if (ref === "conversor-ponto-001") return "OWP3Y7ZfnQE"
     if (ref === "dctfweb-integra-001") return "IkpKPZHazCk"
     if (ref === "pdf-monitor-001") return "PwCItzETcg4"
     if (ref === "consolida-impostos-001") return "fyY15r9nod0"
