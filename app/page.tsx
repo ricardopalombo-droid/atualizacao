@@ -57,7 +57,7 @@ function getVideoUrl(ref: string) {
   if (ref === "fgts-001") return "https://www.youtube.com/watch?v=ZSXg0CbXK_A"
   if (ref === "conversor-ponto-001") return "https://www.youtube.com/watch?v=OWP3Y7ZfnQE"
   if (ref === "dctfweb-integra-001") return "https://www.youtube.com/watch?v=IkpKPZHazCk"
-  if (ref === "funcionarios-001") return "https://www.youtube.com/watch?v=pS2A4BsltPA"
+  if (ref === "funcionarios-001") return "https://www.youtube.com/watch?v=GPr0IRjHr0s"
   if (ref === "pdf-monitor-001") return "https://www.youtube.com/watch?v=PwCItzETcg4"
   if (ref === "consolida-impostos-001") return "https://www.youtube.com/watch?v=fyY15r9nod0"
   if (ref === "consolidador-folhas-001") return "https://www.youtube.com/watch?v=y0h8iqL7kFo"
@@ -114,9 +114,9 @@ const productHighlights: Record<string, string[]> = {
     "Centraliza certificados A1, acervos e o controle de NSU.",
   ],
   "funcionarios-001": [
-    "O funcionário preenche os dados e envia os documentos pelo celular.",
+    "O funcionário preenche os dados e envia os documentos on-line.",
     "O DP confere e complementa as informações da admissão.",
-    "Gera um pacote com vários funcionários para importar no Contmatic.",
+    "Gera uma planilha com vários funcionários para importar no Contmatic.",
   ],
   "pdf-monitor-001": [
     "Captura relatórios impressos pelo Contmatic com a impressora PalSys.",

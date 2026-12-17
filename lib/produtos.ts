@@ -28,7 +28,7 @@ export const PRODUTOS: ProdutoSite[] = [
     preco: null,
     ref: "funcionarios-001",
     descricao:
-      "Envie um link para o funcionário preencher seus dados e anexar documentos. O DP confere, complementa o cadastro e gera o pacote pronto para importação no Contmatic.",
+      "Envie um link para o funcionário preencher seus dados e anexar documentos on-line. O DP confere, complementa o cadastro e gera a planilha pronta para importação no Contmatic.",
     icone: Users,
     status: "disponivel",
   },
