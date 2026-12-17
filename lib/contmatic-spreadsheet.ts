@@ -407,13 +407,8 @@ function employeeRows(record: EmployeeRecordDetail, countries: Map<string, strin
       TIPO_EMPREGADO: "1",
     }
     result.DEPENDENTES.push(dependentRow)
-    result.DEPENDENTES_HISTORICOS.push({
-      COD_FUNCIONARIO: employeeCode,
-      CPF: formatCpf(dependent.cpf),
-      DATA_INICIO: startDate,
-      PARENTESCO: leadingCode(dependent.relationship_degree),
-      TIPO_EMPREGADO: "1",
-    })
+    // O cadastro inicial pertence somente a DEPENDENTES. A Contmatic trata a
+    // mesma chave em DEPENDENTES_HISTORICOS como duplicada durante a importação.
   }
 
   return { employeeCode, rows: result }
