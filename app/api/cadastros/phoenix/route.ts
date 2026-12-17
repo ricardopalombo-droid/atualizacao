@@ -1,6 +1,7 @@
 ﻿import { buildPhoenixStructuredPayload } from "@/lib/phoenix-payload"
 import { getCurrentSession } from "@/lib/auth-session"
 import { buildContmaticImportPackage, buildContmaticImportPackageBatch } from "@/lib/contmatic-import-package"
+import { buildContmaticSpreadsheet } from "@/lib/contmatic-spreadsheet"
 import { getEmployeeRecordById, listEmployeeRecords, updateEmployeePhoenixStatus } from "@/lib/cadastro-repository"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { z } from "zod"
@@ -247,7 +248,8 @@ export async function GET(request: Request) {
     }
 
     const batchIdsParam = url.searchParams.get("ids")
-    if (batchIdsParam && url.searchParams.get("download") === "package") {
+    const downloadFormat = url.searchParams.get("download")
+    if (batchIdsParam && ["package", "spreadsheet"].includes(downloadFormat ?? "")) {
       if (session.role !== "subscriber_admin") {
         return Response.json(
           { ok: false, error: "Somente o escritório/DP pode gerar o pacote Contmatic." },
@@ -283,6 +285,22 @@ export async function GET(request: Request) {
       }
 
       const clientInfo = await getClientInfoById(firstClientId)
+      if (downloadFormat === "spreadsheet") {
+        const spreadsheet = await buildContmaticSpreadsheet(
+          scopedRecords,
+          clientInfo.contmaticNickname
+        )
+        return new Response(spreadsheet.bytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": `attachment; filename="${spreadsheet.fileName}"`,
+            "Cache-Control": "no-store",
+            "X-PalSys-Employee-Count": String(scopedRecords.length),
+          },
+        })
+      }
+
       const importPackage = await buildContmaticImportPackageBatch(
         scopedRecords,
         clientInfo.contmaticNickname
@@ -331,12 +349,28 @@ export async function GET(request: Request) {
 
     const clientInfo = await getClientInfoById(record.client_id)
 
-    if (url.searchParams.get("download") === "package") {
+    if (["package", "spreadsheet"].includes(downloadFormat ?? "")) {
       if (session.role !== "subscriber_admin") {
         return Response.json(
           { ok: false, error: "Somente o escritório/DP pode gerar o pacote Contmatic." },
           { status: 403 }
         )
+      }
+
+      if (downloadFormat === "spreadsheet") {
+        const spreadsheet = await buildContmaticSpreadsheet(
+          [record],
+          clientInfo.contmaticNickname
+        )
+        return new Response(spreadsheet.bytes, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": `attachment; filename="${spreadsheet.fileName}"`,
+            "Cache-Control": "no-store",
+            "X-PalSys-Employee-Code": spreadsheet.employeeCodes[0],
+          },
+        })
       }
 
       const importPackage = await buildContmaticImportPackage(record, clientInfo.contmaticNickname)

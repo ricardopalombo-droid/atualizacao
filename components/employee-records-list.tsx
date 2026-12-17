@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useState } from "react"
-import { AlertTriangle, FileArchive, Trash2 } from "lucide-react"
+import { AlertTriangle, FileArchive, FileSpreadsheet, Trash2 } from "lucide-react"
 
 type EmployeeRecord = {
   id: string
@@ -26,10 +26,10 @@ const statusLabels: Record<string, string> = {
 }
 
 const phoenixStatusLabels: Record<string, string> = {
-  pronto_para_phoenix: "Pronto para Phoenix",
-  enviado_ao_phoenix: "Pacote gerado",
-  concluido_no_phoenix: "Importado no Phoenix",
-  falha_no_phoenix: "Falha no Phoenix",
+  pronto_para_phoenix: "Pronto para Contmatic",
+  enviado_ao_phoenix: "Arquivo gerado",
+  concluido_no_phoenix: "Importado na Contmatic",
+  falha_no_phoenix: "Falha na importação",
 }
 
 export function EmployeeRecordsList({ clientId, canManage }: { clientId: string; canManage: boolean }) {
@@ -104,7 +104,7 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
     })
   }
 
-  async function handleBatchPackage() {
+  async function handleBatchPackage(format: "spreadsheet" | "sql" = "spreadsheet") {
     const selectedRecords = records.filter(
       (record) => selectedPackageIds.has(record.id) && canIncludeInPackage(record)
     )
@@ -114,8 +114,9 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
     }
 
     if (
+      format === "sql" &&
       !window.confirm(
-        `Gerar um único pacote com ${selectedRecords.length} funcionário(s)? Confirme antes que a empresa ZZLIMPA não existe no Contmatic.`
+        `Gerar o SQL legado com ${selectedRecords.length} funcionário(s)? Confirme antes que a empresa ZZLIMPA não existe no Contmatic.`
       )
     ) {
       return
@@ -124,8 +125,9 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
     setIsGeneratingBatch(true)
     try {
       const ids = selectedRecords.map((record) => record.id)
+      const download = format === "spreadsheet" ? "spreadsheet" : "package"
       const packageResponse = await fetch(
-        `/api/cadastros/phoenix?ids=${encodeURIComponent(ids.join(","))}&download=package`,
+        `/api/cadastros/phoenix?ids=${encodeURIComponent(ids.join(","))}&download=${download}`,
         { method: "GET", cache: "no-store" }
       )
 
@@ -135,7 +137,8 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
       }
 
       const disposition = packageResponse.headers.get("Content-Disposition") ?? ""
-      const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? "Script_Contmatic.zip"
+      const filename = disposition.match(/filename="([^"]+)"/)?.[1] ??
+        (format === "spreadsheet" ? "Importacao_Funcionarios_Contmatic.xlsx" : "Script_Contmatic.zip")
       const packageBlob = await packageResponse.blob()
       const packageUrl = URL.createObjectURL(packageBlob)
       const downloadLink = document.createElement("a")
@@ -154,7 +157,9 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
             body: JSON.stringify({
               id,
               action: "start",
-              note: `Pacote Contmatic gerado em lote com ${ids.length} funcionário(s).`,
+              note: format === "spreadsheet"
+                ? `Planilha Contmatic gerada com ${ids.length} funcionário(s).`
+                : `SQL legado Contmatic gerado com ${ids.length} funcionário(s).`,
             }),
           })
           const result = (await response.json()) as {
@@ -181,7 +186,11 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
         }
       }))
       setSelectedPackageIds(new Set())
-      setStatusMessage(`Pacote Contmatic gerado com ${ids.length} funcionário(s).`)
+      setStatusMessage(
+        format === "spreadsheet"
+          ? `Planilha Contmatic gerada com ${ids.length} funcionário(s). Importe-a na empresa correta.`
+          : `SQL legado Contmatic gerado com ${ids.length} funcionário(s).`
+      )
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Erro ao gerar o pacote em lote.")
     } finally {
@@ -189,11 +198,16 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
     }
   }
 
-  async function handlePhoenixAction(record: EmployeeRecord, action: "start" | "complete" | "fail" | "reset") {
+  async function handlePhoenixAction(
+    record: EmployeeRecord,
+    action: "start" | "complete" | "fail" | "reset",
+    format: "spreadsheet" | "sql" = "spreadsheet"
+  ) {
     if (
       action === "start" &&
+      format === "sql" &&
       !window.confirm(
-        "Antes de importar, confirme que não existe uma empresa com o apelido ZZLIMPA no Contmatic. O pacote será baixado agora e a ZZLIMPA deverá ser excluída manualmente depois da importação. Deseja gerar o pacote?"
+        "Este é o gerador SQL legado. Confirme que não existe uma empresa com o apelido ZZLIMPA no Contmatic. Depois da importação, a ZZLIMPA deverá ser excluída manualmente. Deseja continuar?"
       )
     ) {
       return
@@ -201,7 +215,7 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
 
     const note =
       action === "fail"
-        ? window.prompt("Informe o motivo da falha no Phoenix:", record.phoenix_status_note ?? "") ?? null
+        ? window.prompt("Informe o motivo da falha na importação Contmatic:", record.phoenix_status_note ?? "") ?? null
         : null
 
     if (action === "fail" && note === null) {
@@ -212,8 +226,9 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
 
     try {
       if (action === "start") {
+        const download = format === "spreadsheet" ? "spreadsheet" : "package"
         const packageResponse = await fetch(
-          `/api/cadastros/phoenix?id=${encodeURIComponent(record.id)}&download=package`,
+          `/api/cadastros/phoenix?id=${encodeURIComponent(record.id)}&download=${download}`,
           { method: "GET", cache: "no-store" }
         )
 
@@ -226,7 +241,8 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
         }
 
         const disposition = packageResponse.headers.get("Content-Disposition") ?? ""
-        const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? "Script_Contmatic.zip"
+        const filename = disposition.match(/filename="([^"]+)"/)?.[1] ??
+          (format === "spreadsheet" ? "Importacao_Funcionarios_Contmatic.xlsx" : "Script_Contmatic.zip")
         const packageBlob = await packageResponse.blob()
         const packageUrl = URL.createObjectURL(packageBlob)
         const downloadLink = document.createElement("a")
@@ -248,7 +264,9 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
           action,
           note:
             action === "start"
-              ? "Pacote Contmatic gerado para importação manual."
+              ? format === "spreadsheet"
+                ? "Planilha Contmatic gerada para importação manual."
+                : "SQL legado Contmatic gerado para importação manual."
               : note ?? undefined,
         }),
       })
@@ -262,7 +280,7 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
       }
 
       if (!response.ok || !result.ok) {
-        setStatusMessage(result.error ?? "Não foi possível atualizar o status do Phoenix.")
+        setStatusMessage(result.error ?? "Não foi possível atualizar o status da importação Contmatic.")
         return
       }
 
@@ -289,16 +307,18 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
 
       const actionMessage =
         action === "start"
-          ? "Pacote Contmatic gerado. Antes de importar, confirme que a ZZLIMPA não existe; depois da importação, exclua-a manualmente."
+          ? format === "spreadsheet"
+            ? "Planilha Contmatic gerada. Importe o arquivo na empresa correta e confira o resultado."
+            : "SQL legado gerado. Antes de importar, confirme que a ZZLIMPA não existe; depois da importação, exclua-a manualmente."
           : action === "complete"
-            ? "Cadastro marcado como importado no Phoenix."
+            ? "Cadastro marcado como importado na Contmatic."
             : action === "fail"
-              ? "Cadastro marcado com falha no Phoenix."
-              : "Cadastro voltou para pronto para Phoenix."
+              ? "Cadastro marcado com falha na importação Contmatic."
+              : "Cadastro voltou para pronto para Contmatic."
 
       setStatusMessage(actionMessage)
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Erro ao atualizar status do Phoenix.")
+      setStatusMessage(error instanceof Error ? error.message : "Erro ao atualizar o status da importação Contmatic.")
     } finally {
       setIsUpdatingPhoenixId(null)
     }
@@ -381,20 +401,31 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
           <div>
             <p className="font-bold text-sky-950">Pacote com vários funcionários</p>
             <p className="mt-1 text-sm text-sky-800">
-              Marque os funcionários prontos da tabela. Todos serão reunidos nos mesmos dois arquivos SQL.
+              Marque os funcionários prontos. Todos serão reunidos em uma única planilha oficial da Contmatic.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleBatchPackage()}
-            disabled={selectedPackageIds.size === 0 || isGeneratingBatch}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 px-5 py-3 font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
-          >
-            <FileArchive size={18} />
-            {isGeneratingBatch
-              ? "Gerando pacote..."
-              : `Gerar pacote selecionado (${selectedPackageIds.size})`}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleBatchPackage("spreadsheet")}
+              disabled={selectedPackageIds.size === 0 || isGeneratingBatch}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+            >
+              <FileSpreadsheet size={18} />
+              {isGeneratingBatch
+                ? "Gerando planilha..."
+                : `Gerar planilha (${selectedPackageIds.size})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBatchPackage("sql")}
+              disabled={selectedPackageIds.size === 0 || isGeneratingBatch}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300 bg-white px-4 py-3 text-sm font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-60"
+            >
+              <FileArchive size={17} />
+              SQL legado
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -434,7 +465,7 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
                 <th className="px-4 py-3">Funcionário</th>
                 <th className="px-4 py-3">E-mail</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Phoenix</th>
+                <th className="px-4 py-3">Contmatic</th>
                 <th className="px-4 py-3">Atualizado</th>
                 <th className="px-4 py-3">Ação</th>
               </tr>
@@ -492,12 +523,25 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
                             getPhoenixStatus(record) === "falha_no_phoenix") && (
                             <button
                               type="button"
-                              onClick={() => void handlePhoenixAction(record, "start")}
+                                onClick={() => void handlePhoenixAction(record, "start", "spreadsheet")}
                               disabled={isUpdatingPhoenixId === record.id}
-                              className="inline-flex items-center justify-center gap-2 rounded-lg border border-sky-200 px-4 py-2 font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-60"
+                                className="inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-300 px-4 py-2 font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
                             >
-                              <FileArchive size={16} />
-                              {isUpdatingPhoenixId === record.id ? "Gerando..." : "Gerar pacote Phoenix"}
+                                <FileSpreadsheet size={16} />
+                                {isUpdatingPhoenixId === record.id ? "Gerando..." : "Gerar planilha Contmatic"}
+                            </button>
+                          )}
+
+                          {(getPhoenixStatus(record) === "pronto_para_phoenix" ||
+                            getPhoenixStatus(record) === "falha_no_phoenix") && (
+                            <button
+                              type="button"
+                              onClick={() => void handlePhoenixAction(record, "start", "sql")}
+                              disabled={isUpdatingPhoenixId === record.id}
+                              className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                            >
+                              <FileArchive size={14} />
+                              SQL legado
                             </button>
                           )}
 
@@ -505,12 +549,21 @@ export function EmployeeRecordsList({ clientId, canManage }: { clientId: string;
                             <>
                               <button
                                 type="button"
-                                onClick={() => void handlePhoenixAction(record, "start")}
+                                onClick={() => void handlePhoenixAction(record, "start", "spreadsheet")}
                                 disabled={isUpdatingPhoenixId === record.id}
-                                className="inline-flex items-center gap-2 rounded-lg border border-sky-200 px-4 py-2 font-semibold text-sky-700 hover:bg-sky-50 disabled:opacity-60"
+                                className="inline-flex items-center gap-2 rounded-lg border border-emerald-300 px-4 py-2 font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-60"
                               >
-                                <FileArchive size={16} />
-                                {isUpdatingPhoenixId === record.id ? "Gerando..." : "Baixar novamente"}
+                                <FileSpreadsheet size={16} />
+                                {isUpdatingPhoenixId === record.id ? "Gerando..." : "Baixar planilha"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handlePhoenixAction(record, "start", "sql")}
+                                disabled={isUpdatingPhoenixId === record.id}
+                                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+                              >
+                                <FileArchive size={14} />
+                                SQL legado
                               </button>
                               <button
                                 type="button"

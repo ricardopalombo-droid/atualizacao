@@ -15,6 +15,9 @@ const nextConfig = {
   turbopack: {
     root: __dirname,
   },
+  outputFileTracingIncludes: {
+    "/api/cadastros/phoenix": ["./public/modelos/ModeloImportacaoFuncionarios.xlsx"],
+  },
 }
 
 export default nextConfig
