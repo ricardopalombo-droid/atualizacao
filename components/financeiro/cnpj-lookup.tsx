@@ -44,7 +44,7 @@ export function CnpjLookup({ demo, onBusy }: { demo: boolean; onBusy: (busy: boo
 
   return <div ref={ref} className="pf-cnpj-lookup">
     <button type="button" className="pf-button pf-secondary" disabled={busy || demo} onClick={() => void lookup()}>{busy ? <LoaderCircle size={17} className="pf-spin" /> : <Search size={17} />}{busy ? "Consultando CNPJ…" : "Buscar dados pelo CNPJ"}</button>
-    <small>{demo ? "Entre na sua conta para consultar CNPJs." : "Digite o CNPJ e busque razão social, endereço e contatos disponíveis na BrasilAPI."}</small>
+    <small>{demo ? "Entre na sua conta para consultar CNPJs." : "Digite o CNPJ e busque razão social, endereço e contatos disponíveis."}</small>
     {message && <p className={error ? "pf-cnpj-error" : ""} role={error ? "alert" : "status"}>{message}</p>}
   </div>
 }

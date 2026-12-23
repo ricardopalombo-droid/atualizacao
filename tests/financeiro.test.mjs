@@ -1,7 +1,67 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { emptyState, applyCommand, balance, accountBalance, addMonths, saleTotal, today, stateSchema } from "../lib/financeiro/model.ts"
-import { normalizeCnpj, validNumericCnpj, companyFromCnpj } from "../lib/financeiro/cnpj.ts"
+import { normalizeCnpj, validNumericCnpj, companyFromCnpj, lookupCompanyByCnpj } from "../lib/financeiro/cnpj.ts"
+
+const lookupDocument = "33000167000101"
+const fallbackCompany = { taxId: lookupDocument, company: { legalName: "Empresa alternativa" }, address: { street: "Rua de teste", number: "10", city: "São Paulo", state: "SP", postalCode: "01001000" }, phones: [{ number: "+551130000000" }], emails: [{ address: "contato@example.com" }] }
+
+test("consulta troca automaticamente de fonte após erro ou resposta inválida", async t => {
+  t.mock.method(console, "warn", () => {})
+  for (const failed of [() => { throw new Error("network error") }, () => new Response("", { status: 503 }), () => new Response("", { status: 429 }), () => new Response("", { status: 404 }), () => Response.json({ cnpj: "00000000000191", razao_social: "Empresa errada" }), () => new Response("not json")]) {
+    const urls = []
+    const result = await lookupCompanyByCnpj(lookupDocument, async (url, options) => {
+      urls.push(url)
+      assert.equal(options.cache, "no-store")
+      return urls.length === 1 ? failed() : Response.json(fallbackCompany)
+    })
+    assert.equal(urls.length, 2)
+    assert.match(urls[1], /^https:\/\/api\.cnpja\.com\/v2\/establishments\//)
+    assert.equal(result.source, "CNPJá")
+    assert.equal(result.company.name, "Empresa alternativa")
+    assert.equal(result.company.phone, "+551130000000")
+    assert.equal(result.company.email, "contato@example.com")
+    assert.equal(result.company.city, "São Paulo")
+  }
+})
+
+test("consulta usa primeira fonte quando responde corretamente", async () => {
+  let calls = 0
+  const result = await lookupCompanyByCnpj(lookupDocument, async () => {
+    calls++
+    return Response.json({ cnpj: lookupDocument, razao_social: "Empresa principal" })
+  })
+  assert.equal(calls, 1)
+  assert.equal(result.source, "BrasilAPI")
+})
+
+test("consulta avança para segunda fonte quando a primeira excede o prazo", async t => {
+  t.mock.method(console, "warn", () => {})
+  let calls = 0
+  const result = await lookupCompanyByCnpj(lookupDocument, async (_, options) => {
+    if (++calls === 2) return Response.json(fallbackCompany)
+    return new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(new Error("timeout")), { once: true }))
+  }, 10)
+  assert.equal(calls, 2)
+  assert.equal(result.source, "CNPJá")
+})
+
+test("consulta diferencia ausência, limite e falhas sem concluir que empresa inexiste", async t => {
+  t.mock.method(console, "warn", () => {})
+  for (const [statuses, expected] of [[[404, 404], 404], [[429, 429], 429], [[404, 503], 503], [[503, 404], 503]]) {
+    let calls = 0
+    await assert.rejects(lookupCompanyByCnpj(lookupDocument, async () => new Response("", { status: statuses[calls++] })), error => error.status === expected)
+    assert.equal(calls, 2)
+  }
+})
+
+test("consulta rejeita CNPJ inválido sem chamar serviços e não aceita empresa divergente", async t => {
+  t.mock.method(console, "warn", () => {})
+  let calls = 0
+  await assert.rejects(lookupCompanyByCnpj("123", async () => { calls++; return Response.json({}) }), error => error.status === 400)
+  assert.equal(calls, 0)
+  await assert.rejects(lookupCompanyByCnpj(lookupDocument, async () => Response.json({ ...fallbackCompany, taxId: "00000000000191" })), error => error.status === 503)
+})
 
 test("consulta CNPJ aceita máscara e recusa dígitos inválidos antes de consultar", () => {
   assert.equal(normalizeCnpj("33.000.167/0001-01"), "33000167000101")
