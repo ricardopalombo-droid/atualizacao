@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react"
 import { useRouter } from "next/navigation"
 
-export function LoginForm({ initialMessage = "", initialError = "" }: { initialMessage?: string; initialError?: string }) {
+export function LoginForm({ initialMessage = "", initialError = "", redirectTo = "/painel" }: { initialMessage?: string; initialError?: string; redirectTo?: "/painel" | "/financeiro" }) {
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
   const [isResetPending, startResetTransition] = useTransition()
@@ -42,7 +42,7 @@ export function LoginForm({ initialMessage = "", initialError = "" }: { initialM
         return
       }
 
-      router.push("/painel")
+      router.push(redirectTo)
       router.refresh()
     })
   }

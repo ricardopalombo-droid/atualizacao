@@ -1,0 +1,107 @@
+import { z } from "zod"
+
+const text = z.string().trim().max(500)
+const id = z.string().min(1).max(100)
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v, "Data inválida")
+const money = z.number().int().min(0).max(100_000_000_000)
+const optional = text.default("")
+export const companySchema = z.object({ name: text.min(2), document: text.max(20), email: optional, phone: optional, address: optional, city: optional, state: text.max(2).default(""), municipalRegistration: optional, taxRegime: z.enum(["simples", "mei", "presumido", "real"]).default("simples"), issRate: z.number().min(0).max(100).default(0), series: text.max(20).default("1") })
+export const contactSchema = z.object({ id, name: text.min(2), document: text.max(20), email: optional, phone: optional, address: optional, type: z.enum(["cliente", "fornecedor", "ambos"]), active: z.boolean().default(true) })
+export const itemSchema = z.object({ id, kind: z.enum(["servico", "produto"]), name: text.min(2), code: optional, unit: text.max(20).default("UN"), price: money, cost: money.default(0), serviceCode: optional, lc116: optional, nbs: optional, cnae: optional, municipalCode: optional, issRate: z.number().min(0).max(100).default(0), ncm: optional, cfop: optional, barcode: optional, stock: z.number().min(0).default(0), minStock: z.number().min(0).default(0), active: z.boolean().default(true) })
+export const categorySchema = z.object({ id, name: text.min(2), type: z.enum(["receber", "pagar"]), parentId: text.default("") })
+export const centerSchema = z.object({ id, name: text.min(2), code: optional })
+export const vendorSchema = z.object({ id, name: text.min(2), email: optional, phone: optional, commission: z.number().min(0).max(100).default(0), active: z.boolean().default(true) })
+export const accountSchema = z.object({ id, name: text.min(2), type: z.enum(["banco", "caixa"]), bank: optional, agency: optional, number: optional, openingBalance: z.number().int().min(-100_000_000_000).max(100_000_000_000), openingDate: date, active: z.boolean().default(true) })
+export const billSchema = z.object({ id, type: z.enum(["receber", "pagar"]), contactId: optional, description: text.min(2), document: optional, issuedAt: date, dueAt: date, amount: money.refine(v => v > 0, "Informe um valor maior que zero"), categoryId: optional, centerId: optional, method: text.default("PIX"), saleId: optional, recurrenceKey: optional })
+export const paymentSchema = z.object({ id, billId: id, accountId: id, amount: money.refine(v => v > 0), paidAt: date, reversed: z.boolean().default(false) })
+const lineSchema = z.object({ itemId: id, description: text.min(2), quantity: z.number().positive().max(1_000_000), unitPrice: money, discount: money.default(0) })
+export const saleSchema = z.object({ id, contactId: id, vendorId: optional, kind: z.enum(["servico", "produto"]), date, competence: date, dueAt: date, installments: z.number().int().min(1).max(60), method: text.default("PIX"), notes: optional, lines: z.array(lineSchema).min(1).max(100), discount: money.default(0), status: z.enum(["rascunho", "confirmada"]).default("rascunho"), total: money.default(0) })
+export const recurrenceSchema = z.object({ id, type: z.enum(["receber", "pagar"]), contactId: optional, description: text.min(2), amount: money.refine(v => v > 0), categoryId: optional, centerId: optional, startAt: date, endAt: z.union([date, z.literal("")]).default(""), day: z.number().int().min(1).max(31), active: z.boolean().default(true) }).refine(v => !v.endAt || v.endAt >= v.startAt, "O término deve ser posterior ao início")
+export const bankEntrySchema = z.object({ id, externalId: id, accountId: id, date, description: text.min(1), amount: z.number().int().min(-100_000_000_000).max(100_000_000_000).refine(v => v !== 0), paymentId: optional })
+export const fiscalSchema = z.object({ environment: z.enum(["homologacao", "producao"]).default("homologacao"), municipalCode: optional, notes: optional })
+export const stateSchema = z.object({ company: companySchema, contacts: z.array(contactSchema).max(5000), items: z.array(itemSchema).max(5000), categories: z.array(categorySchema).max(500), centers: z.array(centerSchema).max(500), vendors: z.array(vendorSchema).max(500), accounts: z.array(accountSchema).max(500), bills: z.array(billSchema).max(10000), payments: z.array(paymentSchema).max(20000), sales: z.array(saleSchema).max(5000), recurrences: z.array(recurrenceSchema).max(1000), bankEntries: z.array(bankEntrySchema).max(20000), fiscal: fiscalSchema })
+export type FinanceState = z.infer<typeof stateSchema>
+export type Bill = z.infer<typeof billSchema>
+export type Sale = z.infer<typeof saleSchema>
+export type Command = { type: string; collection?: string; value?: unknown; id?: string; month?: string }
+export const moneyLabel = (cents: number) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+export const uid = () => crypto.randomUUID()
+export function cents(value: string) { const n = Number(value.replace(/\./g, "").replace(",", ".")); if (!Number.isFinite(n)) throw new Error("Valor inválido"); return Math.round(n * 100) }
+export function monthDate(month: string, day: number) { const [y, m] = month.split("-").map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return `${month}-${String(Math.min(day, last)).padStart(2, "0")}` }
+export function addMonths(value: string, n: number) { const [y, m, d] = value.split("-").map(Number); const next = new Date(Date.UTC(y, m - 1 + n, 1)); return monthDate(next.toISOString().slice(0, 7), d) }
+export function balance(state: FinanceState, bill: Bill) { return bill.amount - state.payments.filter(p => p.billId === bill.id && !p.reversed).reduce((a, p) => a + p.amount, 0) }
+export function accountBalance(state: FinanceState, accountId: string) { const account = state.accounts.find(a => a.id === accountId); return (account?.openingBalance ?? 0) + state.payments.filter(p => p.accountId === accountId && !p.reversed).reduce((sum, p) => sum + (state.bills.find(b => b.id === p.billId)?.type === "receber" ? p.amount : -p.amount), 0) }
+export function saleTotal(sale: Pick<Sale, "lines" | "discount">) { const total = sale.lines.reduce((sum, l) => { const gross = Math.round(l.quantity * l.unitPrice); if (l.discount > gross) throw new Error("Desconto do item maior que seu valor"); return sum + gross - l.discount }, 0) - sale.discount; if (total <= 0) throw new Error("O total da venda deve ser maior que zero"); return money.parse(total) }
+export function emptyState(name: string, document = ""): FinanceState { return { company: companySchema.parse({ name, document }), contacts: [], items: [], categories: [{ id: "servicos", name: "Prestação de serviços", type: "receber", parentId: "" }, { id: "despesas", name: "Despesas administrativas", type: "pagar", parentId: "" }], centers: [], vendors: [], accounts: [], bills: [], payments: [], sales: [], recurrences: [], bankEntries: [], fiscal: fiscalSchema.parse({}) } }
+
+function exists<T extends { id: string }>(rows: T[], value: string, label: string) { if (value && !rows.some(r => r.id === value)) throw new Error(`${label} não encontrado nesta empresa`) }
+function checkBill(state: FinanceState, bill: Bill) { exists(state.contacts, bill.contactId, "Cliente/fornecedor"); exists(state.categories, bill.categoryId, "Categoria"); exists(state.centers, bill.centerId, "Centro de custo"); const category = state.categories.find(c => c.id === bill.categoryId); if (category && category.type !== bill.type) throw new Error("Categoria incompatível com o lançamento") }
+function pay(state: FinanceState, value: unknown) { const payment = paymentSchema.parse(value); if (payment.reversed || state.payments.some(p => p.id === payment.id)) throw new Error("Pagamento inválido ou já registrado"); const bill = state.bills.find(b => b.id === payment.billId); const account = state.accounts.find(a => a.id === payment.accountId && a.active); if (!bill || !account) throw new Error("Conta financeira ou lançamento não encontrado"); if (payment.paidAt < account.openingDate) throw new Error("A baixa não pode ser anterior ao saldo inicial da conta"); if (payment.amount > balance(state, bill)) throw new Error("A baixa excede o saldo em aberto"); state.payments.push(payment); return payment }
+
+export function applyCommand(source: FinanceState, command: Command): FinanceState {
+  const s: FinanceState = structuredClone(source)
+  if (command.type === "company") s.company = companySchema.parse(command.value)
+  else if (command.type === "fiscal") s.fiscal = fiscalSchema.parse(command.value)
+  else if (command.type === "save") {
+    const schemas = { contacts: contactSchema, items: itemSchema, vendors: vendorSchema, categories: categorySchema, centers: centerSchema, accounts: accountSchema }
+    const key = command.collection as keyof typeof schemas
+    if (!schemas[key]) throw new Error("Cadastro inválido")
+    const value = schemas[key].parse(command.value)
+    if (key === "accounts" && s.payments.some(p => p.accountId === value.id)) { const before = s.accounts.find(a => a.id === value.id)!; const after = accountSchema.parse(value); if (before.openingBalance !== after.openingBalance || before.openingDate !== after.openingDate) throw new Error("O saldo inicial de uma conta movimentada não pode ser alterado") }
+    if (key === "categories") { const c = categorySchema.parse(value); exists(s.categories, c.parentId, "Categoria superior"); if (c.parentId === c.id) throw new Error("Categoria não pode ser sua própria superior"); let parent = s.categories.find(p => p.id === c.parentId); const visited = new Set([c.id]); while (parent) { if (visited.has(parent.id)) throw new Error("Hierarquia de categorias inválida"); visited.add(parent.id); if (parent.type !== c.type) throw new Error("Subcategoria deve ter o mesmo tipo da superior"); parent = s.categories.find(p => p.id === parent!.parentId) }; if (s.bills.some(b => b.categoryId === c.id && b.type !== c.type)) throw new Error("Categoria já utilizada em outro tipo de lançamento") }
+    const rows = s[key] as { id: string }[]; const index = rows.findIndex(r => r.id === value.id); if (index < 0) rows.push(value); else rows[index] = value
+  } else if (command.type === "delete") {
+    const allowed = ["contacts", "items", "vendors", "categories", "centers", "accounts", "recurrences", "bills", "sales"] as const
+    const key = command.collection as typeof allowed[number]
+    if (!allowed.includes(key)) throw new Error("Cadastro inválido")
+    const target = id.parse(command.id)
+    const references = { contacts: [...s.bills.map(b => b.contactId), ...s.sales.map(b => b.contactId), ...s.recurrences.map(b => b.contactId)], items: s.sales.flatMap(b => b.lines.map(l => l.itemId)), vendors: s.sales.map(b => b.vendorId), categories: [...s.bills.map(b => b.categoryId), ...s.recurrences.map(b => b.categoryId), ...s.categories.map(b => b.parentId)], centers: [...s.bills.map(b => b.centerId), ...s.recurrences.map(b => b.centerId)], accounts: [...s.payments.map(p => p.accountId), ...s.bankEntries.map(b => b.accountId)], recurrences: [], bills: s.payments.map(p => p.billId), sales: s.bills.map(b => b.saleId) }
+    if ((references[key] as string[]).includes(target)) throw new Error("Este registro possui movimentações vinculadas e não pode ser excluído")
+    if (key === "bills" && s.bills.find(b => b.id === target)?.saleId) throw new Error("Lançamento vinculado a venda não pode ser excluído individualmente")
+    ;(s[key] as { id: string }[]) = s[key].filter(r => r.id !== target)
+  } else if (command.type === "bill") {
+    const input = z.object({ bill: billSchema, count: z.number().int().min(1).max(60).default(1) }).parse(command.value)
+    checkBill(s, input.bill)
+    if (input.bill.saleId || input.bill.recurrenceKey) throw new Error("Vínculo de origem inválido")
+    const old = s.bills.find(b => b.id === input.bill.id)
+    if (old) { if (input.count !== 1 || old.saleId || s.payments.some(p => p.billId === old.id)) throw new Error("Lançamento com venda ou baixas não pode ser alterado"); s.bills = s.bills.map(b => b.id === old.id ? input.bill : b) }
+    else for (let i = 0; i < input.count; i++) s.bills.push({ ...input.bill, id: i === 0 ? input.bill.id : uid(), dueAt: addMonths(input.bill.dueAt, i), description: input.count > 1 ? `${input.bill.description} (${i + 1}/${input.count})` : input.bill.description })
+  } else if (command.type === "pay") pay(s, command.value)
+  else if (command.type === "reverse") { const p = s.payments.find(p => p.id === command.id); if (!p || p.reversed) throw new Error("Baixa não encontrada ou já estornada"); p.reversed = true; s.bankEntries.forEach(e => { if (e.paymentId === p.id) e.paymentId = "" }) }
+  else if (command.type === "sale") {
+    const sale = saleSchema.parse(command.value); const old = s.sales.find(a => a.id === sale.id)
+    if (old?.status === "confirmada") throw new Error("Venda confirmada não pode ser alterada")
+    exists(s.contacts, sale.contactId, "Cliente"); exists(s.vendors, sale.vendorId, "Vendedor")
+    sale.lines.forEach(l => { const item = s.items.find(i => i.id === l.itemId && i.kind === sale.kind && i.active); if (!item) throw new Error("Item inválido para esta venda") })
+    sale.total = saleTotal(sale)
+    if (sale.total < sale.installments) throw new Error("O valor da venda é insuficiente para o número de parcelas")
+    s.sales = s.sales.filter(a => a.id !== sale.id); s.sales.push(sale)
+    if (sale.status === "confirmada") { for (let i = 0; i < sale.installments; i++) { const amount = Math.floor(sale.total / sale.installments) + (i < sale.total % sale.installments ? 1 : 0); s.bills.push({ id: uid(), type: "receber", contactId: sale.contactId, description: `${sale.lines.map(l => l.description).join(", ").slice(0, 400)}${sale.installments > 1 ? ` (${i + 1}/${sale.installments})` : ""}`, document: `VEN-${sale.id.slice(0, 8)}`, issuedAt: sale.date, dueAt: addMonths(sale.dueAt, i), amount, categoryId: "", centerId: "", method: sale.method, saleId: sale.id, recurrenceKey: "" }) } }
+  } else if (command.type === "recurrence") {
+    const value = recurrenceSchema.parse(command.value); checkBill(s, { ...value, document: "", issuedAt: value.startAt, dueAt: value.startAt, method: "PIX", saleId: "", recurrenceKey: "" }); s.recurrences = s.recurrences.filter(r => r.id !== value.id); s.recurrences.push(value)
+  } else if (command.type === "generate") {
+    const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(command.month)
+    for (const r of s.recurrences.filter(r => r.active)) { const dueAt = monthDate(month, r.day); const key = `${r.id}:${month}`; if (dueAt < r.startAt || (r.endAt && dueAt > r.endAt) || s.bills.some(b => b.recurrenceKey === key)) continue; s.bills.push({ id: uid(), type: r.type, contactId: r.contactId, description: r.description, amount: r.amount, categoryId: r.categoryId, centerId: r.centerId, issuedAt: `${month}-01`, dueAt, document: "", method: "PIX", saleId: "", recurrenceKey: key }) }
+  } else if (command.type === "import-bank") {
+    const entries = z.array(bankEntrySchema).min(1).max(2000).parse(command.value)
+    for (const e of entries) { if (e.paymentId) throw new Error("Importação não pode conter conciliação"); exists(s.accounts, e.accountId, "Conta financeira"); if (!s.bankEntries.some(old => old.externalId === e.externalId && old.accountId === e.accountId)) s.bankEntries.push(e) }
+  } else if (command.type === "reconcile") {
+    const v = z.object({ entryId: id, billId: id }).parse(command.value); const e = s.bankEntries.find(e => e.id === v.entryId); const b = s.bills.find(b => b.id === v.billId)
+    if (!e || !b || e.paymentId) throw new Error("Movimento indisponível para conciliar"); if ((e.amount > 0) !== (b.type === "receber")) throw new Error("Tipo do movimento incompatível")
+    e.paymentId = pay(s, { id: uid(), billId: b.id, accountId: e.accountId, amount: Math.abs(e.amount), paidAt: e.date, reversed: false }).id
+  } else throw new Error("Operação não reconhecida")
+  return stateSchema.parse(s)
+}
+
+export function demoState(): FinanceState {
+  const s = emptyState("Aurora Serviços · empresa de exemplo", "")
+  const d = today(), month = d.slice(0, 7)
+  s.contacts = [{ id: "c1", name: "Estúdio Horizonte", document: "", email: "", phone: "", address: "", type: "cliente", active: true }, { id: "c2", name: "Oficina do Bairro", document: "", email: "", phone: "", address: "", type: "ambos", active: true }, { id: "c3", name: "Nuvem Tecnologia", document: "", email: "", phone: "", address: "", type: "fornecedor", active: true }]
+  s.accounts = [accountSchema.parse({ id: "a1", name: "Conta principal", type: "banco", openingBalance: 1245000, openingDate: `${month}-01` }), accountSchema.parse({ id: "a2", name: "Caixa", type: "caixa", openingBalance: 35000, openingDate: `${month}-01` })]
+  s.items = [itemSchema.parse({ id: "s1", kind: "servico", name: "Consultoria administrativa", code: "SRV-001", unit: "H", price: 25000, cost: 8000 }), itemSchema.parse({ id: "s2", kind: "servico", name: "Assessoria mensal", code: "SRV-002", price: 180000 })]
+  const examples = [{ description: "Assessoria administrativa", type: "receber", contactId: "c1", amount: 180000, day: 10 }, { description: "Consultoria de processos", type: "receber", contactId: "c2", amount: 275000, day: 27 }, { description: "Mensalidade de software", type: "pagar", contactId: "c3", amount: 24900, day: 25 }, { description: "Locação do escritório", type: "pagar", contactId: "", amount: 120000, day: 5 }]
+  s.bills = examples.map((b, i) => billSchema.parse({ ...b, id: `b${i}`, issuedAt: `${month}-01`, dueAt: monthDate(month, b.day), categoryId: b.type === "receber" ? "servicos" : "despesas" }))
+  s.payments = [{ id: "p1", billId: "b0", accountId: "a1", amount: 180000, paidAt: monthDate(month, 10), reversed: false }]
+  return s
+}

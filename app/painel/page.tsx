@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { BarChart3, Building2, ClipboardList, Database, Shield, Sparkles, Users } from "lucide-react"
+import { BarChart3, Building2, ClipboardList, Database, ReceiptText, Shield, Sparkles, Users } from "lucide-react"
 import { listEmployeeRecords } from "@/lib/cadastro-repository"
 import { workflowStatusLabels, type WorkflowStatus } from "@/lib/employee-form-config"
 import { LogoutButton } from "@/components/logout-button"
@@ -104,6 +104,14 @@ export default async function PainelPage() {
               acao: "Consultar",
             },
           ]
+
+  funcoes.unshift({
+    titulo: "PalSys Financeiro",
+    descricao: "Organize contas a pagar e receber, vendas e a preparação das notas de serviço.",
+    href: "/financeiro",
+    icone: ReceiptText,
+    acao: "Abrir financeiro",
+  })
 
   const badgeByRole =
     session.role === "palsys_admin"

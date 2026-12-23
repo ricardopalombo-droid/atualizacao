@@ -1,0 +1,91 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { emptyState, applyCommand, balance, accountBalance, addMonths, saleTotal, today, stateSchema } from "../lib/financeiro/model.ts"
+
+function fixture() {
+  let s = emptyState("Empresa de teste")
+  s = applyCommand(s, { type: "save", collection: "contacts", value: { id: "client", name: "Cliente de teste", document: "", type: "cliente" } })
+  s = applyCommand(s, { type: "save", collection: "accounts", value: { id: "bank", name: "Banco de teste", type: "banco", openingBalance: 10000, openingDate: "2026-01-01" } })
+  s = applyCommand(s, { type: "save", collection: "items", value: { id: "service", kind: "servico", name: "Assessoria", price: 10001 } })
+  return s
+}
+const bill = { id: "bill", type: "receber", contactId: "client", description: "Assessoria mensal", document: "", issuedAt: "2026-01-01", dueAt: "2026-01-10", amount: 10001, categoryId: "servicos", centerId: "", method: "PIX", saleId: "", recurrenceKey: "" }
+const sale = { id: "sale", contactId: "client", vendorId: "", kind: "servico", date: "2026-01-01", competence: "2026-01-01", dueAt: "2026-01-31", installments: 3, method: "PIX", notes: "", discount: 0, lines: [{ itemId: "service", description: "Assessoria", quantity: 1, unitPrice: 10001, discount: 0 }], status: "confirmada", total: 1 }
+
+test("baixa parcial e estorno preservam centavos e saldo do banco", () => {
+  const original = fixture()
+  let s = applyCommand(original, { type: "bill", value: { bill, count: 1 } })
+  s = applyCommand(s, { type: "pay", value: { id: "payment", billId: "bill", accountId: "bank", amount: 3333, paidAt: "2026-01-10" } })
+  assert.equal(balance(s, s.bills[0]), 6668)
+  assert.equal(accountBalance(s, "bank"), 13333)
+  s = applyCommand(s, { type: "reverse", id: "payment" })
+  assert.equal(balance(s, s.bills[0]), 10001)
+  assert.equal(accountBalance(s, "bank"), 10000)
+  assert.equal(original.bills.length, 0, "operações não podem alterar a versão anterior")
+})
+test("não aceita baixa maior que o saldo nem pagamento repetido", () => {
+  let s = applyCommand(fixture(), { type: "bill", value: { bill } })
+  assert.throws(() => applyCommand(s, { type: "pay", value: { id: "p1", billId: "bill", accountId: "bank", amount: 10002, paidAt: "2026-01-10" } }), /excede/)
+  s = applyCommand(s, { type: "pay", value: { id: "p1", billId: "bill", accountId: "bank", amount: 100, paidAt: "2026-01-10" } })
+  assert.throws(() => applyCommand(s, { type: "pay", value: { id: "p1", billId: "bill", accountId: "bank", amount: 100, paidAt: "2026-01-10" } }), /já registrado/)
+  assert.throws(() => applyCommand(s, { type: "delete", collection: "bills", id: "bill" }), /vinculadas/)
+})
+test("confirmação da venda calcula total no servidor e distribui centavos", () => {
+  const s = applyCommand(fixture(), { type: "sale", value: sale })
+  assert.equal(s.sales[0].total, 10001)
+  assert.deepEqual(s.bills.map(b => b.amount), [3334, 3334, 3333])
+  assert.deepEqual(s.bills.map(b => b.dueAt), ["2026-01-31", "2026-02-28", "2026-03-31"])
+  assert.equal(s.bills.reduce((a, b) => a + b.amount, 0), s.sales[0].total)
+  assert.throws(() => applyCommand(s, { type: "sale", value: sale }), /confirmada/)
+  assert.throws(() => applyCommand(s, { type: "delete", collection: "sales", id: "sale" }), /vinculadas/)
+  assert.throws(() => applyCommand(s, { type: "delete", collection: "bills", id: s.bills[0].id }), /venda/)
+})
+test("rascunho não gera contas a receber nem nota fiscal", () => {
+  const s = applyCommand(fixture(), { type: "sale", value: { ...sale, status: "rascunho" } })
+  assert.equal(s.bills.length, 0)
+  assert.equal(s.sales[0].status, "rascunho")
+  assert.equal("fiscalNumber" in s.sales[0], false)
+})
+test("referências de outra empresa são rejeitadas", () => {
+  assert.throws(() => applyCommand(fixture(), { type: "bill", value: { bill: { ...bill, contactId: "other-tenant" } } }), /nesta empresa/)
+  assert.throws(() => applyCommand(fixture(), { type: "sale", value: { ...sale, lines: [{ ...sale.lines[0], itemId: "other-tenant" }] } }), /Item inválido/)
+})
+test("recorrência é idempotente e respeita término e último dia do mês", () => {
+  let s = applyCommand(fixture(), { type: "recurrence", value: { id: "monthly", type: "pagar", contactId: "", description: "Aluguel", amount: 12000, startAt: "2026-01-01", endAt: "2026-03-31", day: 31 } })
+  s = applyCommand(s, { type: "generate", month: "2026-02" })
+  s = applyCommand(s, { type: "generate", month: "2026-02" })
+  assert.equal(s.bills.length, 1)
+  assert.equal(s.bills[0].dueAt, "2026-02-28")
+  s = applyCommand(s, { type: "generate", month: "2026-04" })
+  assert.equal(s.bills.length, 1)
+})
+test("importação bancária deduplica por conta e identificador", () => {
+  const entry = { id: "entry", externalId: "FITID-1", accountId: "bank", date: "2026-01-10", description: "Recebimento", amount: 10001, paymentId: "" }
+  let s = applyCommand(fixture(), { type: "import-bank", value: [entry, { ...entry, id: "entry-2" }] })
+  assert.equal(s.bankEntries.length, 1)
+  assert.throws(() => applyCommand(s, { type: "import-bank", value: [{ ...entry, paymentId: "forged-payment" }] }), /conciliação/)
+  s = applyCommand(s, { type: "bill", value: { bill } })
+  s = applyCommand(s, { type: "reconcile", value: { entryId: "entry", billId: "bill" } })
+  assert.equal(balance(s, s.bills[0]), 0)
+  assert.equal(s.payments.length, 1)
+  assert.throws(() => applyCommand(s, { type: "reconcile", value: { entryId: "entry", billId: "bill" } }), /indisponível/)
+  s = applyCommand(s, { type: "reverse", id: s.payments[0].id })
+  assert.equal(s.bankEntries[0].paymentId, "")
+})
+test("desconto inválido, datas inválidas e categorias incompatíveis falham", () => {
+  assert.throws(() => saleTotal({ lines: [{ ...sale.lines[0], discount: 10002 }], discount: 0 }), /Desconto/)
+  assert.throws(() => applyCommand(fixture(), { type: "bill", value: { bill: { ...bill, dueAt: "2026-02-30" } } }), /Data inválida/)
+  assert.throws(() => applyCommand(fixture(), { type: "bill", value: { bill: { ...bill, categoryId: "despesas" } } }), /incompatível/)
+  assert.equal(addMonths("2024-01-31", 1), "2024-02-29")
+})
+test("conta movimentada e hierarquia de categorias são protegidas", () => {
+  let s = applyCommand(fixture(), { type: "bill", value: { bill } })
+  s = applyCommand(s, { type: "pay", value: { id: "p", billId: "bill", accountId: "bank", amount: 100, paidAt: "2026-01-10" } })
+  assert.throws(() => applyCommand(s, { type: "save", collection: "accounts", value: { ...s.accounts[0], openingBalance: 99999 } }), /saldo inicial/)
+  s = applyCommand(s, { type: "save", collection: "categories", value: { id: "child", name: "Subcategoria", type: "receber", parentId: "servicos" } })
+  assert.throws(() => applyCommand(s, { type: "save", collection: "categories", value: { ...s.categories[0], parentId: "child" } }), /Hierarquia/)
+})
+test("esquema completo rejeita estado incompleto e hoje tem formato ISO", () => {
+  assert.throws(() => stateSchema.parse({ company: {} }))
+  assert.match(today(), /^\d{4}-\d{2}-\d{2}$/)
+})
