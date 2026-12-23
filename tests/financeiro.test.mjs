@@ -1,6 +1,38 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { emptyState, applyCommand, balance, accountBalance, addMonths, saleTotal, today, stateSchema } from "../lib/financeiro/model.ts"
+import { normalizeCnpj, validNumericCnpj, companyFromCnpj } from "../lib/financeiro/cnpj.ts"
+
+test("consulta CNPJ aceita máscara e recusa dígitos inválidos antes de consultar", () => {
+  assert.equal(normalizeCnpj("33.000.167/0001-01"), "33000167000101")
+  assert.equal(validNumericCnpj("33.000.167/0001-01"), true)
+  assert.equal(validNumericCnpj("00.000.000/0001-91"), true)
+  for (const value of ["33000167000102", "11111111111111", "123", "33x000167000101", "12ABC345000100"]) assert.equal(validNumericCnpj(value), false, value)
+})
+
+test("consulta importa dados cadastrais sem inventar configurações fiscais", () => {
+  const company = companyFromCnpj({ razao_social: " Empresa de exemplo ", descricao_tipo_de_logradouro: "RUA", logradouro: "DAS FLORES", numero: "20", complemento: null, bairro: "CENTRO", cep: "01001000", municipio: "SÃO PAULO", uf: "SP", email: null, ddd_telefone_1: null, ddd_telefone_2: "1130000000", opcao_pelo_simples: false, regime_tributario: "real" }, "33000167000101")
+  assert.equal(company.name, "Empresa de exemplo")
+  assert.equal(company.address, "RUA, DAS FLORES, 20, CENTRO, 01001000")
+  assert.equal(company.phone, "1130000000")
+  assert.equal(company.email, "")
+  assert.equal("taxRegime" in company, false)
+  assert.equal("issRate" in company, false)
+  assert.equal("municipalRegistration" in company, false)
+  const state = applyCommand(emptyState("Antes"), { type: "company", value: { ...company, taxRegime: "real", issRate: 5 } })
+  assert.equal(state.company.city, "SÃO PAULO")
+  assert.equal(state.company.taxRegime, "real")
+  assert.equal(state.company.issRate, 5)
+})
+
+test("consulta trata dados ausentes e limita campos retornados pelo provedor", () => {
+  const company = companyFromCnpj({ razao_social: "A".repeat(300), email: "email inválido", municipio: { unexpected: true }, uf: "SP-extra" }, "33000167000101")
+  assert.equal(company.name.length, 200)
+  assert.equal(company.email, "")
+  assert.equal(company.city, "")
+  assert.equal(company.address, "")
+  assert.equal(company.state, "SP")
+})
 
 function fixture() {
   let s = emptyState("Empresa de teste")

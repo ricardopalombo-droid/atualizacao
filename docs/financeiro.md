@@ -7,6 +7,7 @@ Integrado ao mesmo aplicativo Next.js e ao projeto Vercel `atualizacao`. Rota pr
 - Identidade visual própria azul/amarelo, navegação responsiva e painel financeiro.
 - Acesso pelo login existente da PalSys, com retorno ao financeiro e atalho no painel.
 - Empresas por assinante; cada empresa tem seus próprios registros.
+- Busca por CNPJ no cadastro e na edição da empresa: razão social, endereço, município/UF e contatos disponíveis via BrasilAPI. A consulta exige login, valida os dígitos do CNPJ numérico e permite preenchimento manual se o serviço não responder. Os dados ficam editáveis e só são gravados ao salvar. Regime tributário, inscrição municipal e ISS continuam sob revisão manual. A consulta desta versão atende somente CNPJ numérico.
 - Clientes e fornecedores, serviços, produtos básicos, vendedores, categorias/subcategorias, centros de custo e contas financeiras.
 - Contas a pagar/receber, repetições mensais em lote e classificação por categoria/centro de custo.
 - Baixas parciais, quitação, estorno e saldos de bancos/caixa calculados a partir das baixas.

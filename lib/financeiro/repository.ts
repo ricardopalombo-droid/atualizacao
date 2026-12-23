@@ -1,7 +1,7 @@
 import "server-only"
 import type { AppSession } from "@/lib/auth-session"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
-import { applyCommand, emptyState, stateSchema, type Command } from "./model"
+import { applyCommand, companySchema, emptyState, stateSchema, type Command } from "./model"
 
 export class FinanceError extends Error { constructor(message: string, public status = 400) { super(message) } }
 function scope(session: AppSession) {
@@ -24,9 +24,10 @@ export async function loadWorkspace(session: AppSession, workspaceId: string) {
   const { data, error } = await query.maybeSingle(); if (error) dbError(error.code); if (!data) throw new FinanceError("Empresa não encontrada para este acesso.", 404)
   return { id: data.id as string, version: data.version as number, state: stateSchema.parse(data.state) }
 }
-export async function createWorkspace(session: AppSession, name: string, document: string) {
+export async function createWorkspace(session: AppSession, name: string, document: string, company?: unknown) {
   if (session.role === "client_user") throw new FinanceError("Solicite ao escritório o vínculo da sua empresa.", 403)
   const tenant = scope(session); const db = connection(); const state = emptyState(name, document)
+  if (company) state.company = companySchema.parse({ ...company as object, name, document })
   const { count, error: countError } = await db.from("finance_workspaces").select("id", { count: "exact", head: true }).eq("tenant_key", tenant)
   if (countError) dbError(countError.code); if ((count ?? 0) >= 100) throw new FinanceError("Limite de empresas atingido.")
   const { data, error } = await db.from("finance_workspaces").insert({ tenant_key: tenant, name, document: document.replace(/\D/g, ""), state, created_by: session.userId }).select("id").single()

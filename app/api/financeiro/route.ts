@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
+import { companySchema } from "@/lib/financeiro/model"
 import { getCurrentSession } from "@/lib/auth-session"
 import { createWorkspace, executeCommand, FinanceError, listWorkspaces, loadWorkspace } from "@/lib/financeiro/repository"
 
@@ -20,7 +21,7 @@ export async function POST(request: Request) {
     const raw = await request.text(); if (raw.length > 1_000_000) return json({ error: "Solicitação muito grande." }, 413)
     const session = await getCurrentSession(); if (!session) return json({ error: "Sua sessão expirou. Entre novamente." }, 401)
     const body = JSON.parse(raw)
-    if (body.action === "create") { const v = z.object({ name: z.string().trim().min(2).max(200), document: z.string().trim().max(20).default("") }).parse(body); return json(await createWorkspace(session, v.name, v.document), 201) }
+    if (body.action === "create") { const v = z.object({ name: z.string().trim().min(2).max(200), document: z.string().trim().max(20).default(""), company: companySchema.optional() }).parse(body); return json(await createWorkspace(session, v.name, v.document, v.company), 201) }
     const v = z.object({ workspaceId: z.string().uuid(), version: z.number().int().nonnegative(), requestId: z.string().uuid(), command: z.object({ type: z.string().max(50), collection: z.string().max(50).optional(), value: z.unknown().optional(), id: z.string().max(100).optional(), month: z.string().max(10).optional() }) }).parse(body)
     return json(await executeCommand(session, v.workspaceId, v.version, v.command, v.requestId))
   } catch (error) { return failure(error) }
