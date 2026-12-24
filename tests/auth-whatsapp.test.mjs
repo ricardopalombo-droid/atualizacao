@@ -45,13 +45,88 @@ test("WhatsApp valida assinatura, número central e identidade BSUID; código n�
 })
 
 test("resposta usa recipient para BSUID; webhook nega token Unicode inválido e assinatura ausente",async()=>{
-  Object.assign(process.env,{WHATSAPP_PHONE_NUMBER_ID:"123",WHATSAPP_ACCESS_TOKEN:"test",WHATSAPP_APP_SECRET:"secret",WHATSAPP_VERIFY_TOKEN:"test",WHATSAPP_GRAPH_VERSION:"v25.0"})
+  Object.assign(process.env,{WHATSAPP_ENABLED:"true",WHATSAPP_MODE:"production",WHATSAPP_PHONE_NUMBER_ID:"123",WHATSAPP_ACCESS_TOKEN:"test",WHATSAPP_APP_SECRET:"secret",WHATSAPP_VERIFY_TOKEN:"test",WHATSAPP_GRAPH_VERSION:"v25.0"})
   let sent
-  await wa.sendWhatsappText("bsuid:BS.123","Teste",async(url,options)=>{sent=JSON.parse(options.body);return new Response("{}",{status:200})})
+  await wa.sendWhatsappText("bsuid:BS.123","Teste",async(url,options)=>{sent=JSON.parse(options.body);return Response.json({messages:[{id:"wamid.test"}]})})
   assert.equal(sent.recipient,"BS.123");assert.equal(sent.to,undefined)
   const invalid=new Request("https://www.palsys.com.br/api/whatsapp/webhook?hub.mode=subscribe&hub.challenge=abc&hub.verify_token=éééé")
   assert.equal((await verifyWebhook(invalid)).status,403)
   assert.equal((await postWebhook(new Request("https://www.palsys.com.br/api/whatsapp/webhook",{method:"POST",body:"{}"}))).status,403)
+})
+
+async function whatsappEnvironment(overrides, run) {
+  const values={WHATSAPP_ENABLED:"false",WHATSAPP_MODE:"production",WHATSAPP_TEST_PHONE_NUMBER:"",WHATSAPP_PHONE_NUMBER_ID:"123",WHATSAPP_ACCESS_TOKEN:"secret-access-token",WHATSAPP_APP_SECRET:"secret",WHATSAPP_VERIFY_TOKEN:"verify",WHATSAPP_GRAPH_VERSION:"v25.0",...overrides}
+  const previous=Object.fromEntries(Object.keys(values).map(key=>[key,process.env[key]]))
+  Object.assign(process.env,values)
+  try { return await run() } finally { for(const [key,value] of Object.entries(previous)) { if(value===undefined) delete process.env[key]; else process.env[key]=value } }
+}
+const webhookBody=(phone,statuses,messages)=>JSON.stringify({object:"whatsapp_business_account",entry:[{changes:[{field:"messages",value:{metadata:{phone_number_id:"123",display_phone_number:phone},statuses,messages}}]}]})
+const signedWhatsappRequest=raw=>new Request("https://www.palsys.com.br/api/whatsapp/webhook",{method:"POST",headers:{"x-hub-signature-256":"sha256="+createHmac("sha256","secret").update(raw).digest("hex")},body:raw})
+
+test("credenciais não ativam atendimento; modo de teste nunca libera vínculos ou envio",async()=>{
+  await whatsappEnvironment({},async()=>{
+    assert.equal(wa.whatsappConfiguration().configured,true)
+    assert.equal(wa.whatsappConfiguration().ready,false)
+    let sent=false
+    await assert.rejects(wa.sendWhatsappText("phone:5512997952482","Teste",async()=>{sent=true}),/não configurado/)
+    assert.equal(sent,false)
+    const raw=webhookBody(wa.CENTRAL_WHATSAPP,undefined,[{id:"incoming",from:"5512997952482",type:"text",text:{body:"Teste"}}])
+    assert.equal((await postWebhook(signedWhatsappRequest(raw))).status,503)
+    process.env.WHATSAPP_ENABLED="true"
+    assert.equal(wa.whatsappConfiguration().ready,true)
+    process.env.WHATSAPP_MODE="test"
+    assert.equal(wa.whatsappConfiguration().configured,false)
+    process.env.WHATSAPP_TEST_PHONE_NUMBER="15556458253"
+    assert.equal(wa.whatsappConfiguration().configured,true)
+    assert.equal(wa.whatsappConfiguration().ready,false)
+    assert.match(wa.newWhatsappChallenge().url,/wa.me\/5512997952482\?/)
+  })
+})
+
+test("teste assinado recebe mensagens sem acessar banco, salvar pedidos ou responder",async()=>{
+  await whatsappEnvironment({WHATSAPP_MODE:"test",WHATSAPP_TEST_PHONE_NUMBER:"15556458253"},async()=>{
+    const previousDb=globalThis.__authDb, oldInfo=console.info, logs=[]
+    globalThis.__authDb={rpc(){throw new Error("Teste não pode acessar o banco")},from(){throw new Error("Teste não pode acessar o banco")}}
+    console.info=(...args)=>logs.push(args)
+    try {
+      const raw=webhookBody("15556458253",undefined,[{id:"test-incoming",from:"5512997952482",type:"text",text:{body:"Conteúdo privado"}}])
+      assert.equal((await postWebhook(signedWhatsappRequest(raw))).status,200)
+      assert.equal(logs[0][1].count,1)
+      assert.doesNotMatch(JSON.stringify(logs),/Conteúdo privado|5512997952482|secret-access-token/)
+      assert.deepEqual(wa.incomingWhatsappMessages(raw,"123"),[])
+      assert.equal(wa.incomingWhatsappMessages(raw,"123","15556458253").length,1)
+      logs.length=0
+      assert.equal((await postWebhook(signedWhatsappRequest(raw.replace('15556458253','15550000000')))).status,200)
+      assert.equal(logs.length,0)
+      assert.equal((await postWebhook(new Request("https://www.palsys.com.br/api/whatsapp/webhook",{method:"POST",body:raw}))).status,403)
+    } finally { globalThis.__authDb=previousDb; console.info=oldInfo }
+  })
+})
+
+test("falha assíncrona 130497 é diagnosticada sem expor payload ou disparar reenvios",async()=>{
+  await whatsappEnvironment({},async()=>{
+    const raw=webhookBody(wa.CENTRAL_WHATSAPP,[{id:"private-id",recipient_id:"5512997952482",status:"failed",errors:[{code:130497,message:"secret-access-token"}]}])
+    assert.deepEqual(wa.incomingWhatsappStatuses(raw,"123"),[{status:"failed",errorCodes:[130497]}])
+    assert.deepEqual(wa.incomingWhatsappStatuses(raw,"other"),[])
+    const oldError=console.error,logs=[],previousDb=globalThis.__authDb
+    console.error=(...args)=>logs.push(args)
+    globalThis.__authDb={rpc(){throw new Error("Status não pode disparar caixa de saída")}}
+    try {
+      assert.equal((await postWebhook(signedWhatsappRequest(raw))).status,200)
+      assert.equal(logs[0][1].errorCodes[0],130497)
+      assert.match(logs[0][1].hint,/país/)
+      assert.doesNotMatch(JSON.stringify(logs),/private-id|5512997952482|secret-access-token/)
+    } finally { console.error=oldError;globalThis.__authDb=previousDb }
+  })
+})
+
+test("envio distingue aceitação, falha Meta e resposta incompleta sem registrar dados sensíveis",async()=>{
+  await whatsappEnvironment({WHATSAPP_ENABLED:"true"},async()=>{
+    assert.equal(await wa.sendWhatsappText("phone:5512997952482","Teste",async()=>Response.json({messages:[{id:"wamid.accepted"}]})),"wamid.accepted")
+    await assert.rejects(wa.sendWhatsappText("phone:5512997952482","Teste",async()=>Response.json({error:{code:130497,message:"secret-access-token"}},{status:400})),error=>error instanceof wa.WhatsappSendError&&error.code===130497&&!error.message.includes("secret-access-token"))
+    await assert.rejects(wa.sendWhatsappText("phone:5512997952482","Teste",async()=>Response.json({})),wa.WhatsappSendError)
+    await assert.rejects(wa.sendWhatsappText("phone:5512997952482","Teste",async()=>new Response("not-json",{status:502})),wa.WhatsappSendError)
+  })
 })
 
 test("autenticador usa segredo cifrado associado ao usuário e janela TOTP limitada",()=>{

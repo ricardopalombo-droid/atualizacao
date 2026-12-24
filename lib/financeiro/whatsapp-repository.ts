@@ -3,7 +3,7 @@ import type { AppSession } from "@/lib/auth-session"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { loadWorkspace } from "./repository"
 import { financeTenantKey, FinanceError } from "./access"
-import { newWhatsappChallenge, sendWhatsappText, whatsappConfiguration, type WhatsappMessage } from "./whatsapp"
+import { newWhatsappChallenge, sendWhatsappText, whatsappConfiguration, WhatsappSendError, type WhatsappMessage } from "./whatsapp"
 
 function dbFailure(error: { code?: string } | null) {
   if (!error) return
@@ -24,13 +24,14 @@ export async function whatsappStatus(session: AppSession, workspace: string) {
     db.from("finance_wa_requests").select("id,message,sender_name,created_at,reviewed_at").eq("workspace_id", workspace).eq("tenant_key", tenant).order("created_at", { ascending: false }).limit(100),
   ])
   for (const result of results) dbFailure(result.error)
-  return { ready: whatsappConfiguration().ready, bindings: results[0].data || [], challenge: results[1].data?.[0] || null, requests: results[2].data || [] }
+  const config = whatsappConfiguration()
+  return { ready: config.ready, mode: config.mode, configured: config.configured, bindings: results[0].data || [], challenge: results[1].data?.[0] || null, requests: results[2].data || [] }
 }
 export async function whatsappAction(session: AppSession, workspace: string, action: string, id?: string) {
   const { db, tenant } = await workspaceScope(session, workspace)
   const args = { p_workspace: workspace, p_tenant: tenant, p_actor: session.userId }
+  if ((action === "issue" || action === "confirm") && !whatsappConfiguration().ready) throw new FinanceError("A conexão WhatsApp aguarda validação e ativação pela PalSys.", 503)
   if (action === "issue") {
-    if (!whatsappConfiguration().ready) throw new FinanceError("A PalSys ainda precisa conectar o número central à API oficial do WhatsApp.", 503)
     const challenge = newWhatsappChallenge()
     const result = await db.rpc("finance_wa_issue", { ...args, p_hash: challenge.hash })
     if (result.error?.code === "P0001" && result.error.message.includes("15 minutos")) throw new FinanceError("Aguarde 15 minutos antes de gerar outro código.", 429)
@@ -61,6 +62,8 @@ export async function dispatchWhatsappReplies() {
       await sendWhatsappText(reply.identity, reply.reply)
       const result = await db.from("finance_wa_inbound").update({ sent_at: new Date().toISOString() }).eq("message_id", reply.message_id)
       dbFailure(result.error)
-    } catch { console.error("[whatsapp] Resposta pendente de nova tentativa.") }
+    } catch (error) {
+      console.error("[whatsapp] Resposta pendente de nova tentativa.", error instanceof WhatsappSendError ? { code: error.code, hint: error.message } : { code: "unavailable" })
+    }
   }))
 }

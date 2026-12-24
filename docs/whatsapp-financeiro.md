@@ -25,12 +25,25 @@ Variáveis exclusivamente no servidor:
 - `WHATSAPP_APP_SECRET`: segredo do aplicativo Meta, para conferir a assinatura do webhook.
 - `WHATSAPP_VERIFY_TOKEN`: segredo aleatório escolhido para verificar a URL do webhook.
 - `WHATSAPP_GRAPH_VERSION`: versão suportada da Graph API, no formato `vXX.X`, conforme o painel da Meta.
+- `WHATSAPP_ENABLED`: manter `false` até validar a conexão; `true` libera vínculos e atendimento somente no modo `production`.
+- `WHATSAPP_MODE`: `production` para o número central; `test` para testar o webhook sem alterar vínculos, pedidos ou respostas das empresas.
+- `WHATSAPP_TEST_PHONE_NUMBER`: número de teste fornecido pela Meta, com DDI, usado apenas no modo `test` para conferir o remetente do webhook. Nesse modo o `WHATSAPP_PHONE_NUMBER_ID` também deve ser o do número de teste.
 
 Callback: `https://www.palsys.com.br/api/whatsapp/webhook`. Assinar o campo `messages`. GET valida o verify token e devolve o challenge; POST valida HMAC-SHA256 sobre o corpo original e confere o phone_number_id. Quando a Meta informa o número central no payload, ele também deve corresponder ao número autorizado. A configuração somente no código não registra o número na Meta. O responsável precisa concluir a conexão oficial do WhatsApp Business, verificando a elegibilidade de coexistência com o aplicativo do celular. Não excluir a conta do WhatsApp nem migrar o número sem esse planejamento.
 
-O botão de gerar códigos permanece desabilitado enquanto a configuração do servidor está incompleta. Ter uma chave OpenAI não habilita a Cloud API da Meta. Não colocar tokens nem segredos em variáveis NEXT_PUBLIC, repositório, URL ou conversa.
+O botão de gerar códigos permanece desabilitado enquanto a configuração do servidor está incompleta, pausada ou em modo de teste. Credenciais preenchidas não comprovam conexão nem permissão para enviar mensagens. Ter uma chave OpenAI não habilita a Cloud API da Meta. Não colocar tokens nem segredos em variáveis NEXT_PUBLIC, repositório, URL ou conversa.
 
-Respostas ficam numa caixa de saída persistente. `after()` tenta enviar até 5 por execução, com reserva de 2 minutos e máximo de 5 tentativas por resposta. Novas mensagens ou ações autenticadas disparam novas tentativas; não existe cron/worker dedicado de reenvio nesta etapa. Respostas antigas deixam de ser tentadas após 23 horas. Uma resposta aceita pela API não é confirmação de leitura ou entrega. Eventos de entrega/leitura ainda não aparecem na interface.
+Respostas ficam numa caixa de saída persistente. `after()` tenta enviar até 5 por execução, com reserva de 2 minutos e máximo de 5 tentativas por resposta. Novas mensagens ou ações autenticadas disparam novas tentativas; não existe cron/worker dedicado de reenvio nesta etapa. Respostas antigas deixam de ser tentadas após 23 horas. `sent_at` indica somente aceitação pela API, que agora exige um ID de mensagem na resposta. O webhook registra eventos de envio, entrega, leitura e falha nos logs do servidor, incluindo códigos de erro e orientação, sem telefones, texto, tokens ou payload completo. Eventos de entrega/leitura não ficam persistidos nem aparecem na interface nesta etapa. Eventos somente de status nunca disparam a caixa de saída.
+
+## Retomada do teste Meta
+
+Na sessão de configuração, a Meta forneceu o número de teste **+1 555-645-8253**, Phone Number ID `1461790700358449`, conta de mensagens `1114255184962640` e aplicativo `1128923833462446`. O número PalSys foi confirmado apenas como destinatário. O teste falhou com `130497` (restrição da conta para enviar ao país); o Gerenciador mostrava o número conectado, qualidade alta e zero problemas de conta disponíveis para revisão. A ferramenta de relato de bugs exigiu app com mais de 24 horas de existência. Aguardar esse prazo não garante remover o bloqueio de mensagens.
+
+Após a sincronização/publicação pelo responsável, configurar no servidor `WHATSAPP_MODE=test`, `WHATSAPP_ENABLED=false`, `WHATSAPP_TEST_PHONE_NUMBER=15556458253` e `WHATSAPP_PHONE_NUMBER_ID=1461790700358449`, além dos quatro segredos/parâmetros restantes (token de acesso, segredo do app, verify token e versão Graph). Renovar o token se necessário, sem o copiar para arquivos versionados. Configurar o callback indicado acima na Meta e assinar `messages`. Essa etapa depende de credenciais e de permissão da Meta; apenas editar o código não conecta o webhook.
+
+Repetir a mensagem de exemplo no painel da Meta e verificar o status final no webhook, não apenas a indicação inicial de envio. Para testar entrada, enviar uma mensagem do destinatário autorizado ao número de teste. O modo `test` valida assinatura, Phone Number ID e número informado pela Meta, registra apenas a contagem de mensagens nos logs e retorna confirmação técnica; não grava conteúdo, não chama o banco e não envia respostas. O fluxo de pedidos e a IA não são exercitados nesse modo.
+
+Para atendimento real, conectar oficialmente a central preservando o WhatsApp do celular, configurar o Phone Number ID e credenciais correspondentes, voltar a `WHATSAPP_MODE=production` e somente após validação definir `WHATSAPP_ENABLED=true`. O número de teste jamais deve ser cadastrado como a central das empresas. Esta preparação não altera variáveis na Vercel nem o cadastro do número na Meta.
 
 ## Validação e estado
 

@@ -20,20 +20,24 @@ export function whatsappConfiguration() {
   const appSecret = String(process.env.WHATSAPP_APP_SECRET || "").trim()
   const verifyToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim()
   const version = String(process.env.WHATSAPP_GRAPH_VERSION || "").trim()
-  const ready = /^\d+$/.test(phoneId) && !!accessToken && !!appSecret && !!verifyToken && /^v\d+\.\d+$/.test(version)
-  return { phoneId, accessToken, appSecret, verifyToken, version, ready }
+  const mode = process.env.WHATSAPP_MODE === "test" ? "test" : "production"
+  const enabled = process.env.WHATSAPP_ENABLED === "true"
+  const phone = mode === "test" ? phoneDigits(process.env.WHATSAPP_TEST_PHONE_NUMBER || "") : CENTRAL_WHATSAPP
+  const configured = /^\d+$/.test(phoneId) && /^\d{8,15}$/.test(phone) && !!accessToken && !!appSecret && !!verifyToken && /^v\d+\.\d+$/.test(version)
+  const ready = configured && enabled && mode === "production"
+  return { phoneId, accessToken, appSecret, verifyToken, version, mode, phone, enabled, configured, ready }
 }
 
 const contact = z.object({ wa_id: z.string().max(40).optional(), user_id: z.string().max(128).optional(), profile: z.object({ name: z.string().max(200) }).optional() })
 const message = z.object({ id: z.string().min(1).max(300), from: z.string().max(40).optional(), from_user_id: z.string().max(128).optional(), type: z.string().max(40), text: z.object({ body: z.string().max(5000) }).optional() })
 const payload = z.object({ object: z.literal("whatsapp_business_account"), entry: z.array(z.object({ changes: z.array(z.object({ field: z.string(), value: z.object({ metadata: z.object({ phone_number_id: z.string(), display_phone_number: z.string().optional() }).optional(), contacts: z.array(contact).max(100).optional(), messages: z.array(message).max(100).optional() }) })).max(100) })).max(100) })
 export type WhatsappMessage = { id: string; identity: string; phone: string; name: string; text: string; hash: string | null; document: string | null; supported: boolean }
-export function incomingWhatsappMessages(raw: string, phoneId: string): WhatsappMessage[] {
+export function incomingWhatsappMessages(raw: string, phoneId: string, expectedPhone = CENTRAL_WHATSAPP): WhatsappMessage[] {
   const parsed = payload.parse(JSON.parse(raw)), result: WhatsappMessage[] = []
   for (const entry of parsed.entry) for (const change of entry.changes) {
     const value = change.value
     if (change.field !== "messages" || value.metadata?.phone_number_id !== phoneId) continue
-    if (value.metadata.display_phone_number && phoneDigits(value.metadata.display_phone_number) !== CENTRAL_WHATSAPP) continue
+    if (value.metadata.display_phone_number && phoneDigits(value.metadata.display_phone_number) !== expectedPhone) continue
     for (const m of value.messages || []) {
       const phone = phoneDigits(m.from || "")
       const identity = m.from_user_id ? `bsuid:${m.from_user_id}` : phone ? `phone:${phone}` : ""
@@ -49,6 +53,27 @@ export function incomingWhatsappMessages(raw: string, phoneId: string): Whatsapp
   return result
 }
 
+// Operational events contain no recipient, message content or credentials.
+const deliveryPayload = z.object({ object: z.literal("whatsapp_business_account"), entry: z.array(z.object({ changes: z.array(z.object({ field: z.string(), value: z.object({ metadata: z.object({ phone_number_id: z.string(), display_phone_number: z.string().optional() }).optional(), statuses: z.array(z.object({ status: z.enum(["sent", "delivered", "read", "failed"]), errors: z.array(z.object({ code: z.number().int() })).max(20).optional() })).max(100).optional() }) })).max(100) })).max(100) })
+export function incomingWhatsappStatuses(raw: string, phoneId: string, expectedPhone = CENTRAL_WHATSAPP) {
+  const parsed = deliveryPayload.parse(JSON.parse(raw))
+  return parsed.entry.flatMap(entry => entry.changes.flatMap(change => {
+    const value = change.value
+    if (change.field !== "messages" || value.metadata?.phone_number_id !== phoneId || (value.metadata.display_phone_number && phoneDigits(value.metadata.display_phone_number) !== expectedPhone)) return []
+    return (value.statuses || []).map(item => ({ status: item.status, errorCodes: (item.errors || []).map(error => error.code) }))
+  }))
+}
+export function whatsappErrorHint(code: number | undefined) {
+  if (code === 130497) return "A Meta restringiu o envio desta conta ao país do destinatário. Verifique a conta no Gerenciador do WhatsApp."
+  if (code === 190) return "O token da Meta expirou ou é inválido. Atualize a credencial no servidor."
+  if (code === 131047) return "A janela de atendimento encerrou. Aguarde uma nova mensagem do usuário."
+  return "Consulte o código de erro no suporte oficial da Meta."
+}
+export class WhatsappSendError extends Error {
+  readonly code?: number
+  constructor(code?: number) { super(whatsappErrorHint(code)); this.code = code }
+}
+
 export async function sendWhatsappText(identity: string, text: string, fetcher: typeof fetch = fetch) {
   const config = whatsappConfiguration()
   if (!config.ready) throw new Error("WhatsApp ainda não configurado")
@@ -59,5 +84,10 @@ export async function sendWhatsappText(identity: string, text: string, fetcher: 
     body: JSON.stringify({ messaging_product: "whatsapp", ...recipient, type: "text", text: { body: text.slice(0, 4000), preview_url: false } }),
     signal: AbortSignal.timeout(8000), cache: "no-store",
   })
-  if (!response.ok) throw new Error("Não foi possível enviar a resposta do WhatsApp")
+  const result = await response.json().catch(() => null)
+  if (!response.ok) throw new WhatsappSendError(typeof result?.error?.code === "number" ? result.error.code : undefined)
+  const id = result?.messages?.[0]?.id
+  if (typeof id !== "string" || !id) throw new WhatsappSendError()
+  // API acceptance is not delivery; the signed status webhook reports delivery/failure.
+  return id
 }
