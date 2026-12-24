@@ -91,3 +91,12 @@ O código pode ser enviado ao repositório `ricardopalombo-droid/atualizacao`, c
 - Não é necessária nova migração SQL. `bankCode` tem padrão vazio e `invoiceId` é opcional para estados anteriores.
 
 O histórico de XMLs mostra todos os meses por padrão, com opção de limitar ao mês selecionado. A prévia de importação permite informar um vencimento individual em cada nota elegível para conta a receber.
+
+
+### Leitor de PDF no ambiente publicado
+
+A rota de extratos carrega `pdf-parse/worker` antes de `pdf-parse`, configura o worker incorporado e inclui `@napi-rs/canvas` e o binário nativo da plataforma no rastreamento da função. Sem esses arquivos, o build pode concluir e o leitor falhar com `DOMMatrix is not defined` em todo PDF. A configuração segue a [orientação do mantenedor para Next.js/Vercel](https://github.com/mehmet-kozan/pdf-parse/blob/main/docs/troubleshooting.md).
+
+`lib/financeiro/pdf-extract.ts` mantém os limites de 40 páginas e 400 mil caracteres, distingue PDF sem texto, inválido ou protegido por senha e devolve erro temporário (503) em falhas do leitor. O registro de erro contém somente a classe da exceção, sem conteúdo ou identificadores bancários. A autenticação e o acesso à empresa continuam exigidos antes da leitura.
+
+Validação: testes automatizados com PDFs sintéticos, leitura dos extratos locais autorizados e extração em uma pasta isolada contendo somente dependências incluídas no manifesto da função. Os extratos privados não foram adicionados ao repositório. O novo pacote ainda precisa ser publicado e conferido no ambiente Vercel.

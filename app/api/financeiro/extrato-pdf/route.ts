@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
-import { resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 import { getCurrentSession } from "@/lib/auth-session"
 import { loadWorkspace, FinanceError } from "@/lib/financeiro/repository"
+import { extractStatementPdf, StatementPdfError } from "@/lib/financeiro/pdf-extract"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -20,20 +19,12 @@ export async function POST(request: Request) {
     const file = form.get("file")
     if (!(file instanceof File) || !/\.pdf$/i.test(file.name) || !file.size || file.size > 3_000_000) return json({ error: "Envie PDF de até 3 MB." }, 400)
     const bytes = new Uint8Array(await file.arrayBuffer())
-    if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") return json({ error: "O conteúdo não corresponde a um PDF." }, 400)
-    const { PDFParse } = await import("pdf-parse")
-    PDFParse.setWorker(pathToFileURL(resolve(process.cwd(), "node_modules/pdf-parse/dist/pdf-parse/cjs/pdf.worker.mjs")).href)
-    const parser = new PDFParse({ data: bytes, isEvalSupported: false })
-    try {
-      const info = await parser.getInfo()
-      if (info.total > 40) return json({ error: "Divida o extrato em arquivos de até 40 páginas." }, 400)
-      const result = await parser.getText({ lineEnforce: true, cellSeparator: "\t", pageJoiner: "\n" })
-      if (result.text.length > 400000) return json({ error: "Divida o extrato em períodos menores." }, 400)
-      if (result.text.trim().length < 30) return json({ error: "Este PDF não possui texto selecionável. Exporte em OFX ou planilha; PDF digitalizado ainda não tem OCR." }, 400)
-      return json({ text: result.text })
-    } finally { await parser.destroy() }
+    return json({ text: await extractStatementPdf(bytes) })
   } catch (error) {
     if (error instanceof FinanceError) return json({ error: error.message }, error.status)
-    return json({ error: "Não foi possível ler o PDF. Verifique se o arquivo tem texto selecionável e não está protegido por senha." }, 400)
+    if (error instanceof StatementPdfError) return json({ error: error.message }, error.status)
+    if (error instanceof z.ZodError) return json({ error: "Selecione uma empresa válida para importar o extrato." }, 400)
+    console.error("[financeiro/extrato-pdf] Falha na solicitação", { name: error instanceof Error ? error.name : "UnknownError" })
+    return json({ error: "Não foi possível processar o extrato agora. Tente novamente mais tarde." }, 503)
   }
 }

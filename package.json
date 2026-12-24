@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:financeiro": "node --test tests/financeiro.test.mjs tests/financeiro-import.test.mjs"
+    "test:financeiro": "node --test tests/financeiro.test.mjs tests/financeiro-import.test.mjs tests/financeiro-pdf.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.876.0",
