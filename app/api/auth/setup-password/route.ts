@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Link de acesso inválido." }, { status: 400 })
   }
 
-  if (password.length < 6) {
+  if (password.length < 6 || password.length > 256) {
     return NextResponse.json({ error: "A senha deve ter pelo menos 6 caracteres." }, { status: 400 })
   }
 
@@ -41,14 +41,15 @@ export async function POST(request: Request) {
   }
 
   if (
-    user.activation_token_expires_at &&
-    new Date(user.activation_token_expires_at).getTime() < Date.now()
+    !user.activation_token_expires_at ||
+    !Number.isFinite(new Date(user.activation_token_expires_at).getTime()) ||
+    new Date(user.activation_token_expires_at).getTime() <= Date.now()
   ) {
     return NextResponse.json({ error: "Este link já expirou. Solicite um novo acesso." }, { status: 400 })
   }
 
   const hashed = hashPassword(password)
-  const { error: updateError } = await supabase
+  const { data: activated, error: updateError } = await supabase
     .from("app_users")
     .update({
       is_active: true,
@@ -58,10 +59,15 @@ export async function POST(request: Request) {
       activation_token_expires_at: null,
     })
     .eq("id", user.id)
+    .eq("activation_token_hash", tokenHash)
+    .gt("activation_token_expires_at", new Date().toISOString())
+    .select("id")
+    .maybeSingle()
 
   if (updateError) {
     return NextResponse.json({ error: "Não foi possível definir a senha." }, { status: 500 })
   }
+  if (!activated) return NextResponse.json({ error: "Link expirado ou já utilizado." }, { status: 400 })
 
   return NextResponse.json({ ok: true })
 }

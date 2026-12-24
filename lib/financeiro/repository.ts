@@ -2,24 +2,22 @@ import "server-only"
 import type { AppSession } from "@/lib/auth-session"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { applyCommand, companySchema, emptyState, stateSchema, type Command } from "./model"
+import { financeTenantKey as scope, FinanceError } from "./access"
+export { FinanceError } from "./access"
 
-export class FinanceError extends Error { constructor(message: string, public status = 400) { super(message) } }
-function scope(session: AppSession) {
-  if (session.role === "event_user") throw new FinanceError("Este perfil não possui acesso ao financeiro.", 403)
-  if (session.role === "client_user" && (!session.subscriberId || !session.clientId)) throw new FinanceError("Empresa não vinculada ao seu acesso.", 403)
-  return session.subscriberId ? `subscriber:${session.subscriberId}` : `user:${session.userId}`
-}
 function connection() {
   try { return getSupabaseServerClient() } catch { throw new FinanceError("O armazenamento do financeiro ainda não foi configurado. Entre em contato com a PalSys.", 503) }
 }
 function dbError(code?: string) { if (["42P01", "PGRST205", "PGRST202"].includes(code ?? "")) throw new FinanceError("A base do financeiro ainda precisa ser instalada pela PalSys.", 503); throw new FinanceError("Não foi possível acessar os dados financeiros. Tente novamente.", 503) }
 export async function listWorkspaces(session: AppSession) {
-  const db = connection(); let query = db.from("finance_workspaces").select("id, name, document, client_id, version").eq("tenant_key", scope(session)).order("created_at")
+  const tenant = scope(session)
+  const db = connection(); let query = db.from("finance_workspaces").select("id, name, document, client_id, version").eq("tenant_key", tenant).order("created_at")
   if (session.role === "client_user") query = query.eq("client_id", session.clientId!)
   const { data, error } = await query; if (error) dbError(error.code); return data ?? []
 }
 export async function loadWorkspace(session: AppSession, workspaceId: string) {
-  const db = connection(); let query = db.from("finance_workspaces").select("id, name, document, state, version").eq("id", workspaceId).eq("tenant_key", scope(session))
+  const tenant = scope(session)
+  const db = connection(); let query = db.from("finance_workspaces").select("id, name, document, state, version").eq("id", workspaceId).eq("tenant_key", tenant)
   if (session.role === "client_user") query = query.eq("client_id", session.clientId!)
   const { data, error } = await query.maybeSingle(); if (error) dbError(error.code); if (!data) throw new FinanceError("Empresa não encontrada para este acesso.", 404)
   return { id: data.id as string, version: data.version as number, state: stateSchema.parse(data.state) }

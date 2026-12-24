@@ -11,7 +11,8 @@ Organizar a plataforma para que a PalSys alugue o sistema para um assinante, e e
 - dona da plataforma
 - gerencia planos, limites e suporte
 - por padrão **não deve acessar dados pessoais de funcionários**
-- pode operar com visão administrativa e financeira
+- gerencia os assinantes e dados cadastrais administrativos
+- não abre o financeiro das empresas, nem mesmo usando as APIs diretamente
 
 ### 2. Assinante
 
@@ -142,3 +143,29 @@ Exceção:
 3. Gestão de usuários por cliente
 4. Lista filtrada de funcionários por cliente
 5. Painel administrativo da PalSys com visão sem dados sensíveis
+
+
+## Convite de acesso e separação do financeiro
+
+Em `/painel/assinantes`, a PalSys cadastra o perfil Escritório contábil ou Prestador direto / empresa (o perfil Grupo empresarial continua disponível). O login é o e-mail de acesso normalizado. O novo usuário recebe `subscriber_admin` com um `subscriber_id` próprio. Para o prestador direto, o assinante tem limite cadastral de uma empresa.
+
+A gestão não define nem recebe a senha. O cadastro cria um token aleatório, armazena somente o hash e envia ao responsável um link de uso único com validade de 72 horas. A rota de definição consome o token com condição de hash e validade no próprio UPDATE, evitando reutilização simultânea. Este fluxo segue as recomendações de [tokens de recuperação da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+
+Falha no SMTP não duplica o assinante: o cadastro fica salvo e a tela indica o problema. Reenviar convite gera um novo token e invalida o anterior. Contas que já definiram senha usam Esqueci minha senha; a gestão PalSys não troca senhas nem o e-mail de login de uma conta existente. A lista mostra somente o estado Aguardando ativação / Senha definida, nunca hash ou link de ativação.
+
+`/financeiro` redireciona `palsys_admin` para a gestão de assinantes. O servidor bloqueia esse papel em listagem, consulta, alterações e leitura de extratos PDF. Escritórios continuam limitados ao próprio tenant; usuários de cliente ainda exigem o mesmo `subscriber_id` e `client_id`. A demonstração pública continua com dados fictícios. As [regras de autorização da OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) orientam a validação no servidor em cada operação.
+
+### Configuração e publicação
+
+Usa o SMTP existente na Vercel: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, opcional `SMTP_FROM`, além de `NEXT_PUBLIC_SITE_URL=https://www.palsys.com.br`. Porta 465 usa TLS desde o início; 587 usa negociação SMTP/STARTTLS. Não colocar credenciais no navegador nem no repositório. Não foi enviado nenhum e-mail real durante o desenvolvimento.
+
+Não há mudança de esquema SQL: os campos de ativação já fazem parte de `app_users`. Os cadastros financeiros feitos anteriormente no tenant pessoal `user:<id>` não são apagados nem transferidos automaticamente e deixam de ser acessíveis pelo administrador PalSys. Antes de uso real, definir e conferir o assinante destinatário e o vínculo das empresas existentes, preservando seus IDs, notas, lançamentos e extratos. Não executar transferências por nome/CNPJ sem confirmação do responsável e do e-mail de acesso.
+
+Validação: `npm run test:financeiro` inclui cenários de convite, reenvio após falha, vínculo do prestador, rollback de cadastro incompleto, bloqueio do administrador, isolamento entre escritórios/clientes e uso único/expiração do link.
+
+
+### Vinculação dos dados anteriores
+
+A vinculação solicitada foi aplicada diretamente à base, após confirmação do e-mail do destinatário. Criado assinante do tipo prestador direto (`company`), usuário `subscriber_admin` e cliente vinculado. A empresa financeira manteve o ID e o JSON de estado integral; apenas tenant, vínculo do cliente, versão e data de alteração foram atualizados. A transação verificou a origem e a versão, recusou destinatário preexistente e registrou `transfer-to-subscriber` em `finance_audit`. Conferência posterior: 7 notas, 7 contas e 40 movimentos preservados, vínculos de tenant e cliente consistentes. O SQL específico com os identificadores privados foi mantido fora do repositório. A publicação das mudanças de interface e bloqueio do administrador continua sob controle do usuário.
+
+Após a vinculação autorizada, o endpoint de recuperação de senha publicado respondeu HTTP 200 à solicitação do primeiro acesso. A base confirmou link ativo, senha ainda não definida, nenhum workspace restante no tenant administrativo anterior e um registro de auditoria da transferência. O e-mail atual usa o assunto de redefinição de senha e o prazo de 2 horas da rota existente.

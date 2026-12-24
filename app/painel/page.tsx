@@ -105,7 +105,7 @@ export default async function PainelPage() {
             },
           ]
 
-  funcoes.unshift({
+  if (session.role !== "palsys_admin") funcoes.unshift({
     titulo: "PalSys Financeiro",
     descricao: "Organize contas a pagar e receber, vendas e a preparação das notas de serviço.",
     href: "/financeiro",

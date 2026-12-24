@@ -58,7 +58,7 @@ export function SetupPasswordForm({ token }: { token: string }) {
     <form onSubmit={handleSubmit} className="rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
       <h2 className="text-2xl font-bold text-slate-900">Definir senha de acesso</h2>
       <p className="mt-2 text-slate-600">
-        Crie sua senha para acessar o painel do escritório.
+        Crie sua senha para acessar a conta do seu escritório ou empresa.
       </p>
 
       <div className="mt-8 grid gap-5">

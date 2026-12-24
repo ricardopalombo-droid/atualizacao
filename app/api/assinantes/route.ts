@@ -1,25 +1,15 @@
 import { z } from "zod"
 import {
   createSubscriberRecord,
+  resendSubscriberInvite,
   deleteSubscriberRecord,
   listSubscriberRecords,
   subscriberPayloadSchema,
-  subscriberTypeSchema,
   updateSubscriberRecord,
 } from "@/lib/subscriber-repository"
 import { getCurrentSession } from "@/lib/auth-session"
 
-const updateSubscriberPayloadSchema = z.object({
-  id: z.string().uuid(),
-  name: z.string().trim().min(2, "Informe o nome do assinante."),
-  email: z.string().trim().email("Informe um e-mail válido."),
-  subscriberType: subscriberTypeSchema,
-  maxClients: z.coerce.number().int().positive().max(10000),
-  maxEmployees: z.coerce.number().int().positive().max(1000000),
-  adminName: z.string().trim().min(2, "Informe o nome do responsável pelo assinante."),
-  accessEmail: z.string().trim().email("Informe um e-mail de acesso válido."),
-  temporaryPassword: z.string().min(6, "A nova senha deve ter pelo menos 6 caracteres.").optional().or(z.literal("")),
-})
+const updateSubscriberPayloadSchema = subscriberPayloadSchema.extend({ id: z.string().uuid() })
 
 const deleteSubscriberPayloadSchema = z.object({
   id: z.string().uuid(),
@@ -44,7 +34,7 @@ export async function GET() {
       records,
     })
   } catch (error) {
-    console.error(error)
+    console.error("[assinantes] Falha na operação", { name: error instanceof Error ? error.name : "UnknownError" })
 
     return Response.json(
       {
@@ -58,6 +48,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ ok: false, error: "Origem inválida." }, { status: 403 })
     const session = await getCurrentSession()
 
     if (!session) {
@@ -76,12 +67,12 @@ export async function POST(request: Request) {
       record,
     })
   } catch (error) {
-    console.error(error)
+    console.error("[assinantes] Falha na operação", { name: error instanceof Error ? error.name : "UnknownError" })
 
     return Response.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Erro ao salvar assinante",
+        error: error instanceof z.ZodError ? error.issues[0]?.message : error instanceof Error ? error.message : "Erro ao salvar assinante",
       },
       { status: 500 }
     )
@@ -90,6 +81,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
+    if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ ok: false, error: "Origem inválida." }, { status: 403 })
     const session = await getCurrentSession()
 
     if (!session) {
@@ -108,7 +100,7 @@ export async function PUT(request: Request) {
       record,
     })
   } catch (error) {
-    console.error(error)
+    console.error("[assinantes] Falha na operação", { name: error instanceof Error ? error.name : "UnknownError" })
 
     return Response.json(
       {
@@ -122,6 +114,7 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ ok: false, error: "Origem inválida." }, { status: 403 })
     const session = await getCurrentSession()
 
     if (!session) {
@@ -137,7 +130,7 @@ export async function DELETE(request: Request) {
 
     return Response.json({ ok: true })
   } catch (error) {
-    console.error(error)
+    console.error("[assinantes] Falha na operação", { name: error instanceof Error ? error.name : "UnknownError" })
 
     return Response.json(
       {
@@ -146,5 +139,19 @@ export async function DELETE(request: Request) {
       },
       { status: 500 }
     )
+  }
+}
+
+
+export async function PATCH(request: Request) {
+  try {
+    if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ ok: false, error: "Origem inválida." }, { status: 403 })
+    const session = await getCurrentSession()
+    if (!session) return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })
+    if (session.role !== "palsys_admin") return Response.json({ ok: false, error: "Somente a PalSys pode enviar convites." }, { status: 403 })
+    const { id } = deleteSubscriberPayloadSchema.parse(await request.json())
+    return Response.json({ ok: true, ...await resendSubscriberInvite(id) })
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof z.ZodError ? "Assinante inválido." : error instanceof Error ? error.message : "Não foi possível enviar o convite." }, { status: 400 })
   }
 }

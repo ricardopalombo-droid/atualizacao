@@ -24,8 +24,8 @@ export default async function AssinantesPage() {
             </span>
             <h1 className="mt-4 text-4xl font-bold text-slate-900">Assinantes da plataforma</h1>
             <p className="mt-3 max-w-3xl text-slate-600">
-              Cadastre os escritórios e empresas que contratarão a plataforma. Cada assinante passa
-              a ter login próprio e gerencia somente os próprios clientes.
+              Cadastre escritórios e prestadores diretos. O responsável recebe um convite por e-mail
+              para criar a senha e acessar somente os dados vinculados à sua conta.
             </p>
           </div>
 

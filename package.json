@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:financeiro": "node --test tests/financeiro.test.mjs tests/financeiro-import.test.mjs tests/financeiro-pdf.test.mjs"
+    "test:financeiro": "node --test tests/financeiro.test.mjs tests/financeiro-import.test.mjs tests/financeiro-pdf.test.mjs tests/subscriber-access.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.876.0",
@@ -73,6 +73,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.2.0",
     "@types/node": "^22",
+    "@types/nodemailer": "^6.4.24",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "postcss": "^8.5",

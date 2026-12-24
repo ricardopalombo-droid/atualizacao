@@ -100,3 +100,6 @@ A rota de extratos carrega `pdf-parse/worker` antes de `pdf-parse`, configura o 
 `lib/financeiro/pdf-extract.ts` mantém os limites de 40 páginas e 400 mil caracteres, distingue PDF sem texto, inválido ou protegido por senha e devolve erro temporário (503) em falhas do leitor. O registro de erro contém somente a classe da exceção, sem conteúdo ou identificadores bancários. A autenticação e o acesso à empresa continuam exigidos antes da leitura.
 
 Validação: testes automatizados com PDFs sintéticos, leitura dos extratos locais autorizados e extração em uma pasta isolada contendo somente dependências incluídas no manifesto da função. Os extratos privados não foram adicionados ao repositório. O novo pacote ainda precisa ser publicado e conferido no ambiente Vercel.
+
+
+O administrador PalSys gerencia assinantes em `/painel/assinantes` e não acessa dados financeiros. O convite por e-mail e a situação dos cadastros anteriores estão detalhados em [Modelo de acesso multiempresa](./modelo-acesso-multiempresa.md#convite-de-acesso-e-separação-do-financeiro).

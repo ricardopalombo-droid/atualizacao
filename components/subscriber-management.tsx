@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Building2, Pencil, Plus, Shield, Trash2 } from "lucide-react"
+import { Building2, Mail, Pencil, Plus, Shield, Trash2 } from "lucide-react"
 
 type SubscriberType = "accounting_office" | "company" | "business_group"
 
@@ -15,6 +15,9 @@ type SubscriberRecord = {
   admin_name: string | null
   access_email: string | null
   updated_at: string
+  access_status?: "pending" | "active"
+  emailSent?: boolean
+  message?: string
 }
 
 type FormState = {
@@ -26,7 +29,6 @@ type FormState = {
   maxEmployees: string
   adminName: string
   accessEmail: string
-  temporaryPassword: string
 }
 
 const initialForm: FormState = {
@@ -38,7 +40,6 @@ const initialForm: FormState = {
   maxEmployees: "1000",
   adminName: "",
   accessEmail: "",
-  temporaryPassword: "",
 }
 
 export function SubscriberManagement() {
@@ -47,6 +48,7 @@ export function SubscriberManagement() {
   const [statusMessage, setStatusMessage] = useState("Cadastre os assinantes que vão operar a plataforma.")
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  const [isInvitingId, setIsInvitingId] = useState<string | null>(null)
   const [isDeletingId, setIsDeletingId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -98,7 +100,6 @@ export function SubscriberManagement() {
       maxEmployees: String(record.max_employees),
       adminName: record.admin_name ?? "",
       accessEmail: record.access_email ?? "",
-      temporaryPassword: "",
     })
     setStatusMessage(`Editando o assinante ${record.name}.`)
   }
@@ -151,8 +152,20 @@ export function SubscriberManagement() {
     }
   }
 
+  async function handleInvite(record: SubscriberRecord) {
+    if (isInvitingId) return
+    setIsInvitingId(record.id)
+    try {
+      const response = await fetch("/api/assinantes", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: record.id }) })
+      const result = await response.json()
+      setStatusMessage(result.message || result.error || "Não foi possível enviar o convite.")
+    } catch { setStatusMessage("Não foi possível enviar o convite. Tente novamente.") }
+    finally { setIsInvitingId(null) }
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (isSaving) return
     setIsSaving(true)
 
     try {
@@ -171,7 +184,6 @@ export function SubscriberManagement() {
           maxEmployees: Number(form.maxEmployees),
           adminName: form.adminName,
           accessEmail: form.accessEmail,
-          temporaryPassword: form.temporaryPassword,
         }),
       })
 
@@ -188,12 +200,12 @@ export function SubscriberManagement() {
 
       if (isEditing) {
         setRecords((previous) =>
-          previous.map((item) => (item.id === result.record!.id ? result.record! : item))
+          previous.map((item) => (item.id === result.record!.id ? { ...result.record!, access_status: item.access_status } : item))
         )
         setStatusMessage("Assinante atualizado com sucesso.")
       } else {
         setRecords((previous) => [result.record!, ...previous])
-        setStatusMessage("Assinante cadastrado com sucesso.")
+        setStatusMessage(result.record.message || "Assinante cadastrado. Confira o envio do convite.")
       }
 
       setForm(initialForm)
@@ -232,15 +244,15 @@ export function SubscriberManagement() {
               }}
               options={[
                 { value: "accounting_office", label: "Escritório contábil" },
-                { value: "company", label: "Empresa" },
+                { value: "company", label: "Prestador direto / empresa" },
                 { value: "business_group", label: "Grupo empresarial" },
               ]}
             />
             <Field label={form.subscriberType === "accounting_office" ? "Limite de clientes" : "Limite de empresas"} type="number" value={form.maxClients} onChange={(value) => updateField("maxClients", value)} placeholder="10" disabled={form.subscriberType === "company"} />
             <Field label="Limite de funcionários" type="number" value={form.maxEmployees} onChange={(value) => updateField("maxEmployees", value)} placeholder="1000" />
             <Field label="Responsável pelo assinante" value={form.adminName} onChange={(value) => updateField("adminName", value)} placeholder="Ex.: Maria Oliveira" />
-            <Field label="E-mail de acesso do assinante" type="email" value={form.accessEmail} onChange={(value) => updateField("accessEmail", value)} placeholder="admin@escritorio.com.br" />
-            <Field label={form.id ? "Nova senha do assinante (opcional)" : "Senha provisória"} type="password" value={form.temporaryPassword} onChange={(value) => updateField("temporaryPassword", value)} placeholder={form.id ? "Preencha apenas se quiser trocar" : "Defina a senha inicial"} />
+            <Field label="E-mail de acesso do assinante" type="email" value={form.accessEmail} onChange={(value) => updateField("accessEmail", value)} placeholder="admin@escritorio.com.br" disabled={Boolean(form.id)} />
+            <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">O login será o e-mail de acesso. Ao cadastrar, o responsável receberá um link para criar a própria senha, válido por 72 horas.</p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
@@ -249,7 +261,7 @@ export function SubscriberManagement() {
                 className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 font-semibold text-white hover:bg-slate-800"
               >
                 <Plus size={18} />
-                {isSaving ? "Salvando..." : form.id ? "Salvar alterações" : "Cadastrar assinante"}
+                {isSaving ? "Salvando..." : form.id ? "Salvar alterações" : "Cadastrar e enviar convite"}
               </button>
               {form.id ? (
                 <button
@@ -260,7 +272,7 @@ export function SubscriberManagement() {
                   Cancelar edicao
                 </button>
               ) : null}
-              <p className="text-sm text-slate-600">{statusMessage}</p>
+              <p className="text-sm text-slate-600" role="status">{statusMessage}</p>
             </div>
           </form>
         </div>
@@ -309,12 +321,13 @@ export function SubscriberManagement() {
                         <div className="text-xs text-slate-500">{record.admin_name || "Sem responsável"}</div>
                       </td>
                       <td className="px-4 py-3">{formatSubscriberType(record.subscriber_type)}</td>
-                      <td className="px-4 py-3">{record.access_email || record.email || "Sem e-mail"}</td>
+                      <td className="px-4 py-3">{record.access_email || record.email || "Sem e-mail"}<small className="mt-1 block text-slate-500">{record.access_status === "active" ? "Senha definida" : "Aguardando ativação"}</small></td>
                       <td className="px-4 py-3">{record.max_clients}</td>
                       <td className="px-4 py-3">{record.max_employees}</td>
                       <td className="px-4 py-3">{formatDateTime(record.updated_at)}</td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-2">
+                          {record.access_status !== "active" && <button type="button" disabled={Boolean(isInvitingId)} onClick={() => void handleInvite(record)} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-700 disabled:opacity-60"><Mail size={16} />{isInvitingId === record.id ? "Enviando..." : "Reenviar convite"}</button>}
                           <button
                             type="button"
                             onClick={() => startEditing(record)}
@@ -365,6 +378,7 @@ function Field({
     <div>
       <label className="mb-2 block text-sm font-semibold text-slate-700">{label}</label>
       <input
+        aria-label={label}
         type={type}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -391,6 +405,7 @@ function SelectField({
     <div>
       <label className="mb-2 block text-sm font-semibold text-slate-700">{label}</label>
       <select
+        aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition focus:border-yellow-400 focus:ring-2 focus:ring-yellow-200"
@@ -404,7 +419,7 @@ function SelectField({
 }
 
 function formatSubscriberType(value: SubscriberType) {
-  if (value === "company") return "Empresa"
+  if (value === "company") return "Prestador direto / empresa"
   if (value === "business_group") return "Grupo empresarial"
   return "Escritório contábil"
 }
