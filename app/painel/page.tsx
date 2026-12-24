@@ -11,11 +11,13 @@ import { getReceiptAnalysisAdminSummary } from "@/lib/receipt-access"
 import { getSubscriberRecord } from "@/lib/subscriber-repository"
 
 export default async function PainelPage() {
-  const session = await getCurrentSession()
+  const session = await getCurrentSession({ allowFinanceOnly: true })
 
   if (!session) {
     redirect("/acesso")
   }
+
+  if (session.financeOnly) redirect("/financeiro")
 
   if (session.role === "event_user") {
     redirect("/painel/eventos")

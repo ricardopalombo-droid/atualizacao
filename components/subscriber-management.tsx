@@ -16,6 +16,7 @@ type SubscriberRecord = {
   access_email: string | null
   updated_at: string
   access_status?: "pending" | "active"
+  finance_only?: boolean
   emailSent?: boolean
   message?: string
 }
@@ -29,6 +30,7 @@ type FormState = {
   maxEmployees: string
   adminName: string
   accessEmail: string
+  financeOnly: boolean
 }
 
 const initialForm: FormState = {
@@ -40,6 +42,7 @@ const initialForm: FormState = {
   maxEmployees: "1000",
   adminName: "",
   accessEmail: "",
+  financeOnly: true,
 }
 
 export function SubscriberManagement() {
@@ -100,6 +103,7 @@ export function SubscriberManagement() {
       maxEmployees: String(record.max_employees),
       adminName: record.admin_name ?? "",
       accessEmail: record.access_email ?? "",
+      financeOnly: record.finance_only ?? false,
     })
     setStatusMessage(`Editando o assinante ${record.name}.`)
   }
@@ -184,6 +188,7 @@ export function SubscriberManagement() {
           maxEmployees: Number(form.maxEmployees),
           adminName: form.adminName,
           accessEmail: form.accessEmail,
+          financeOnly: form.financeOnly,
         }),
       })
 
@@ -252,6 +257,7 @@ export function SubscriberManagement() {
             <Field label="Limite de funcionários" type="number" value={form.maxEmployees} onChange={(value) => updateField("maxEmployees", value)} placeholder="1000" />
             <Field label="Responsável pelo assinante" value={form.adminName} onChange={(value) => updateField("adminName", value)} placeholder="Ex.: Maria Oliveira" />
             <Field label="E-mail de acesso do assinante" type="email" value={form.accessEmail} onChange={(value) => updateField("accessEmail", value)} placeholder="admin@escritorio.com.br" disabled={Boolean(form.id)} />
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.financeOnly} onChange={e => updateField("financeOnly", e.target.checked)} />Acesso somente ao Financeiro (com autenticador obrigatório)</label>
             <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">O login será o e-mail de acesso. Ao cadastrar, o responsável receberá um link para criar a própria senha, válido por 72 horas.</p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">

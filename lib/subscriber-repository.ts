@@ -15,6 +15,7 @@ export const subscriberPayloadSchema = z.object({
   adminName: z.string().trim().min(2, "Informe o nome do responsável pelo assinante."),
   accessEmail: z.string().trim().toLowerCase().email("Informe um e-mail de acesso válido."),
   temporaryPassword: z.never().optional(),
+  financeOnly: z.boolean().default(true),
 })
 
 export type SubscriberPayload = z.infer<typeof subscriberPayloadSchema>
@@ -28,6 +29,7 @@ export type SubscriberRecordListItem = {
   max_employees: number
   admin_name: string | null
   access_email: string | null
+  finance_only: boolean
   access_status: "pending" | "active"
   updated_at: string
 }
@@ -103,6 +105,7 @@ export async function createSubscriberRecord(payload: SubscriberPayload, depende
       subscriber_id: subscriber.id,
       client_id: null,
       can_view_personal_data: true,
+      finance_only: payload.financeOnly,
       password_hash: "",
       password_salt: "",
       activation_token_hash: invite.hash,
@@ -133,6 +136,7 @@ export async function createSubscriberRecord(payload: SubscriberPayload, depende
     ...subscriber,
     admin_name: payload.adminName,
     access_email: payload.accessEmail,
+    finance_only: payload.financeOnly,
     access_status: "pending" as const,
     ...delivery,
   }
@@ -210,9 +214,10 @@ export async function updateSubscriberRecord(
     throw subscriberError
   }
 
-  const userUpdates: Record<string, string> = {
+  const userUpdates: Record<string, string | boolean> = {
     email: payload.accessEmail,
     full_name: payload.adminName,
+    finance_only: payload.financeOnly,
   }
 
   const { error: userError } = await supabase
@@ -241,6 +246,7 @@ export async function updateSubscriberRecord(
     ...subscriber,
     admin_name: payload.adminName,
     access_email: payload.accessEmail,
+    finance_only: payload.financeOnly,
   }
 }
 
@@ -265,7 +271,7 @@ export async function listSubscriberRecords(limit = 100): Promise<SubscriberReco
 
   const { data: admins, error: adminsError } = await supabase
     .from("app_users")
-    .select("subscriber_id, email, full_name, password_hash")
+    .select("subscriber_id, email, full_name, password_hash, finance_only")
     .in("subscriber_id", subscriberIds)
     .eq("role", "subscriber_admin")
     .is("client_id", null)
@@ -283,6 +289,7 @@ export async function listSubscriberRecords(limit = 100): Promise<SubscriberReco
       ...item,
       admin_name: admin?.full_name ?? null,
       access_email: admin?.email ?? null,
+      finance_only: admin?.finance_only ?? false,
       access_status: admin?.password_hash ? "active" : "pending",
     }
   })
@@ -316,7 +323,7 @@ export async function getSubscriberRecord(id: string) {
     throw error
   }
 
-  return data as (Omit<SubscriberRecordListItem, "admin_name" | "access_email" | "access_status"> | null)
+  return data as (Omit<SubscriberRecordListItem, "admin_name" | "access_email" | "access_status" | "finance_only"> | null)
 }
 
 export async function ensureSubscriberAccessForPurchase(input: {

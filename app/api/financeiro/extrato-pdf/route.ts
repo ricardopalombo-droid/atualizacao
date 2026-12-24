@@ -11,7 +11,7 @@ const json = (body: unknown, status = 200) => NextResponse.json(body, { status, 
 export async function POST(request: Request) {
   try {
     if (request.headers.get("origin") !== new URL(request.url).origin) return json({ error: "Origem inválida." }, 403)
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ allowFinanceOnly: true })
     if (!session) return json({ error: "Entre na sua conta para ler extratos PDF." }, 401)
     if (Number(request.headers.get("content-length") ?? 0) > 4_000_000) return json({ error: "Envie PDF de até 3 MB." }, 413)
     const form = await request.formData()

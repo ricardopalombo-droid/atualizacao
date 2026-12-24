@@ -1,0 +1,99 @@
+import test,{before,after} from "node:test"
+import assert from "node:assert/strict"
+import {readFile} from "node:fs/promises"
+import {randomUUID,createHash} from "node:crypto"
+import {PGlite} from "@electric-sql/pglite"
+const db=new PGlite()
+const hash=v=>createHash("sha256").update(v).digest("hex")
+const rpc=async(name,args)=> (await db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) as result`,args)).rows[0]?.result
+before(async()=>{
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+  create table public.subscribers(id uuid primary key default gen_random_uuid(),name text,email text);
+  create table public.clients(id uuid primary key default gen_random_uuid(),subscriber_id uuid);
+  create table public.app_users(id uuid primary key default gen_random_uuid(),email text,role text,subscriber_id uuid,client_id uuid,is_active boolean default true,password_hash text default '',password_salt text default '');
+  create table public.finance_workspaces(id uuid primary key default gen_random_uuid(),tenant_key text,client_id uuid,document text,name text,state jsonb default '{}');`)
+  for(const name of ['20261224_access_mfa.sql','20261224_financeiro_whatsapp.sql']) await db.exec(await readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'))
+})
+after(()=>db.close())
+async function fixture(){
+  const sub=randomUUID(),user=randomUUID(),workspace=randomUUID(),client=randomUUID(),tenant='subscriber:'+sub
+  await db.query('insert into subscribers(id,name) values($1,$2)',[sub,'Teste'])
+  await db.query('insert into app_users(id,email,role,subscriber_id,password_hash) values($1,$2,$3,$4,$5)',[user,user+'@example.invalid','subscriber_admin',sub,'test-password-hash'])
+  await db.query('insert into finance_workspaces(id,tenant_key,client_id,document,name) values($1,$2,$3,$4,$5)',[workspace,tenant,client,workspace.replace(/[^0-9]/g,'').padEnd(14,'0').slice(0,14),'Empresa teste'])
+  return {sub,user,workspace,client,tenant}
+}
+const receive=(id,identity,text='',code=null,document=null)=>rpc('finance_wa_receive',[id,identity,'5511999991111','Pessoa teste',text,code,document,true])
+
+test('SQL: MFA consome desafio, impede repetição e cria confiança com validade de 30 dias',async()=>{
+  const f=await fixture(),token=hash(randomUUID()),codes=Array.from({length:8},(_,i)=>hash('backup'+i))
+  await rpc('auth_mfa_begin',[f.user,token,'encrypted-test-secret'])
+  assert.ok(await rpc('auth_mfa_attempt',[token]))
+  const result=await rpc('auth_mfa_finish',[token,1000,null,codes,hash('device'+f.user),'Browser de teste'])
+  assert.equal(result.user_id,f.user);assert.ok(result.device_id)
+  const device=(await db.query('select expires_at-created_at as duration from auth_trusted_devices where id=$1',[result.device_id])).rows[0]
+  assert.match(String(device.duration),/30 days/)
+  assert.equal(await rpc('auth_mfa_finish',[token,1001,null,[],null,'']),null)
+  const second=hash(randomUUID());await rpc('auth_mfa_begin',[f.user,second,null]);await rpc('auth_mfa_attempt',[second])
+  assert.equal(await rpc('auth_mfa_finish',[second,1000,null,[],null,'']),null)
+  assert.ok(await rpc('auth_mfa_finish',[second,1001,null,[],null,'']))
+  await db.query('update app_users set password_hash=$1 where id=$2',['changed-password',f.user])
+  const changed=(await db.query('select auth_version from app_users where id=$1',[f.user])).rows[0]
+  assert.equal(Number(changed.auth_version),1)
+  assert.ok((await db.query('select revoked_at from auth_trusted_devices where id=$1',[result.device_id])).rows[0].revoked_at)
+})
+
+test('SQL: tentativas e expiração são limitadas; recuperação funciona uma única vez',async()=>{
+  const f=await fixture(),token=hash(randomUUID())
+  await rpc('auth_mfa_begin',[f.user,token,'encrypted-secret'])
+  for(let i=0;i<5;i++)assert.ok(await rpc('auth_mfa_attempt',[token]))
+  assert.equal(await rpc('auth_mfa_attempt',[token]),null)
+  await db.query('update auth_mfa_challenges set expires_at=now()-interval \'1 minute\' where token_hash=$1',[token])
+  assert.equal(await rpc('auth_mfa_finish',[token,1000,null,[],null,'']),null)
+  await db.query("update app_users set totp_secret_encrypted='encrypted-secret',totp_enabled_at=now(),totp_recovery_hashes=$1 where id=$2",[[hash('backup-once')],f.user])
+  for(let i=0;i<2;i++){
+    const t=hash(randomUUID());await rpc('auth_mfa_begin',[f.user,t,null]);await rpc('auth_mfa_attempt',[t])
+    const r=await rpc('auth_mfa_finish',[t,null,hash('backup-once'),[],null,''])
+    assert.equal(!!r,i===0)
+  }
+})
+
+test('SQL: mensagem só cria pedido após código recebido e confirmação na empresa correta',async()=>{
+  const f=await fixture(),other=await fixture(),code=hash(randomUUID()),identity='bsuid:'+randomUUID()
+  const challenge=await rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,code])
+  await receive('code'+f.user,identity,'',code)
+  assert.equal(Number((await db.query('select count(*) as n from finance_wa_bindings where workspace_id=$1',[f.workspace])).rows[0].n),0)
+  await receive('before'+f.user,identity,'Preciso de uma nota')
+  await assert.rejects(rpc('finance_wa_confirm',[f.workspace,f.tenant,other.user,challenge.id]),/denied/)
+  await rpc('finance_wa_confirm',[f.workspace,f.tenant,f.user,challenge.id])
+  await receive('request'+f.user,identity,'Nota de 500 reais')
+  await receive('request'+f.user,identity,'Nota de 500 reais')
+  const requests=(await db.query('select * from finance_wa_requests where workspace_id=$1',[f.workspace])).rows
+  assert.equal(requests.length,1)
+  const binding=(await db.query('select id from finance_wa_bindings where workspace_id=$1',[f.workspace])).rows[0]
+  await rpc('finance_wa_revoke',[f.workspace,f.tenant,f.user,binding.id])
+  await receive('after'+f.user,identity,'Outra nota')
+  assert.equal(Number((await db.query('select count(*) as n from finance_wa_requests where workspace_id=$1',[f.workspace])).rows[0].n),1)
+})
+
+test('SQL: múltiplas empresas exigem seleção explícita e recusam CNPJ sem autorização',async()=>{
+  const a=await fixture(),b=await fixture(),identity='bsuid:'+randomUUID()
+  for(const f of [a,b]){const h=hash(randomUUID()),c=await rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,h]);await receive('bind'+f.user,identity,'',h);await rpc('finance_wa_confirm',[f.workspace,f.tenant,f.user,c.id])}
+  await receive('ambiguous'+a.user,identity,'Nota de 500 reais')
+  assert.equal(Number((await db.query('select count(*) as n from finance_wa_requests where workspace_id in($1,$2)',[a.workspace,b.workspace])).rows[0].n),0)
+  const document=(await db.query('select document from finance_workspaces where id=$1',[a.workspace])).rows[0].document
+  await receive('selected'+a.user,identity,'Nota de 500 reais',null,document)
+  assert.equal(Number((await db.query('select count(*) as n from finance_wa_requests where workspace_id=$1',[a.workspace])).rows[0].n),1)
+  await receive('forbidden'+a.user,identity,'Outra nota',null,'00000000000000')
+  assert.equal(Number((await db.query('select count(*) as n from finance_wa_requests where workspace_id in($1,$2)',[a.workspace,b.workspace])).rows[0].n),1)
+})
+
+test('SQL: códigos expirados, excesso de geração e chamadas anônimas são recusados',async()=>{
+  const f=await fixture(),h=hash(randomUUID()),c=await rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,h])
+  await db.query("update finance_wa_challenges set expires_at=now()-interval '1 minute' where id=$1",[c.id])
+  await receive('expired'+f.user,'bsuid:'+randomUUID(),'',h)
+  await assert.rejects(rpc('finance_wa_confirm',[f.workspace,f.tenant,f.user,c.id]),/expirado/)
+  for(let i=0;i<2;i++)await rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,hash(randomUUID())])
+  await assert.rejects(rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,hash(randomUUID())]),/15 minutos/)
+  await db.exec('set role anon')
+  try{await assert.rejects(rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,hash(randomUUID())]),/permission denied/)}finally{await db.exec('reset role')}
+})

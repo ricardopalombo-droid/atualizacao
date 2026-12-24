@@ -39,7 +39,7 @@ Um administrador PalSys usa seu próprio espaço (`user:palsys-admin`); ele não
 - A emissão de NF-e de produtos e cancelamento/substituição fiscal ainda não estão implementados. A importação aceita NFS-e nacional, ABRASF básico e NF-e; DPS isolada, eventos e alguns layouts municipais específicos são recusados com aviso. XMLs não têm assinatura ou autorização verificadas e não são consultados na Fazenda.
 - OCR de despesas e de PDFs bancários digitalizados, códigos fiscais oficiais com pesquisa e automação de contratos de venda ainda precisam de integração. PDFs protegidos, sem texto selecionável ou com layout diferente podem ser recusados; valores sem direção identificada exigem edição/seleção na prévia. A amostra real do Nubank de novembro/2026 foi validada localmente, incluindo cabeçalho, continuação entre páginas e totais; outros layouts ainda podem exigir revisão. Hoje as recorrências geram contas, não notas/vendas automaticamente.
 - O catálogo de produtos tem quantidade inicial, mas ainda não movimenta estoque. Fotos, dimensões e classificação tributária completa de mercadorias ficam para a próxima etapa.
-- A autenticação reutiliza o site; não adiciona MFA nem cobrança/planos próprios do financeiro. A gestão de assinantes permanece no painel existente.
+- A autenticação reutiliza o site e adiciona autenticador obrigatório nas contas exclusivas do Financeiro; não adiciona cobrança/planos próprios do financeiro. A gestão de assinantes permanece no painel existente.
 - O DANFSe implementa o modelo Padrão (Anexo I); o Anexo II, DANFSe Especial, não está implementado. O documento representa o XML importado e não comprova a situação atual da nota. Eventos de cancelamento/substituição ainda não são consultados/importados automaticamente. Campos ausentes no XML ficam com traço; dados do cadastro atual não são acrescentados ao histórico fiscal. Impressão no navegador: A4, escala 100%, sem cabeçalhos/rodapés; Arial e Microsoft Sans Serif instaladas no equipamento são necessárias para reproduzir as fontes prescritas.
 - A listagem de empresas carrega a primeira ao entrar. Cadastros limitados por esquema para controlar o tamanho das requisições. A persistência usa um documento JSON por empresa com controle de versão; para alto volume, migrar gradualmente para tabelas transacionais por entidade.
 - A demonstração armazena dados fictícios no `localStorage`; o modo real utiliza exclusivamente o servidor/Supabase e nunca recorre ao armazenamento local em caso de erro.
@@ -103,3 +103,6 @@ Validação: testes automatizados com PDFs sintéticos, leitura dos extratos loc
 
 
 O administrador PalSys gerencia assinantes em `/painel/assinantes` e não acessa dados financeiros. O convite por e-mail e a situação dos cadastros anteriores estão detalhados em [Modelo de acesso multiempresa](./modelo-acesso-multiempresa.md#convite-de-acesso-e-separação-do-financeiro).
+
+
+Implementações e configuração: [WhatsApp](./whatsapp-financeiro.md) e [Acesso exclusivo e autenticador](./acesso-financeiro.md).

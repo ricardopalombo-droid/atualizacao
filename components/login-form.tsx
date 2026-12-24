@@ -42,7 +42,8 @@ export function LoginForm({ initialMessage = "", initialError = "", redirectTo =
         return
       }
 
-      router.push(redirectTo)
+      const result = await response.json()
+      router.push(result.mfaRequired ? "/acesso/verificar" : result.redirectTo === "/financeiro" ? "/financeiro" : redirectTo)
       router.refresh()
     })
   }

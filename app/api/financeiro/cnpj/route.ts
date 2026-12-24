@@ -7,7 +7,7 @@ export const maxDuration = 20
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "private, no-store" } })
 
 export async function GET(request: Request) {
-  const session = await getCurrentSession()
+  const session = await getCurrentSession({ allowFinanceOnly: true })
   if (!session) return json({ error: "Entre na sua conta para consultar o CNPJ." }, 401)
   if (session.role === "event_user") return json({ error: "Este perfil não possui acesso ao financeiro." }, 403)
   try {
