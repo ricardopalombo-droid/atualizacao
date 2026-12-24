@@ -1,9 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import * as XLSX from "xlsx"
-import { parseOfx, parseCsv, parseTable, suggestColumns, parsePdfStatement, statementEntries, importAmount, importDate } from "../lib/financeiro/bank-import.ts"
+import { parseOfx, parseCsv, parseTable, suggestColumns, parsePdfStatement, statementEntries, importAmount, importDate, detectStatementAccount } from "../lib/financeiro/bank-import.ts"
 import { parseInvoiceXml, lastImportedDps } from "../lib/financeiro/invoice-import.ts"
-import { importedInvoiceSchema, emptyState, applyCommand, accountBalance } from "../lib/financeiro/model.ts"
+import { importedInvoiceSchema, emptyState, applyCommand, accountBalance, matchBankAccount } from "../lib/financeiro/model.ts"
 import { invoicePrintHtml, nationalDanfseData } from "../lib/financeiro/invoice-print.ts"
 
 const issuer = "33000167000101", recipient = "00000000000191"
@@ -19,8 +19,42 @@ test("OFX com tags fechadas ou SGML e OFC importam centavos, datas e identificad
   for (const tag of ["STMTTRN", "STMT"]) {
     const preview = parseOfx(`<OFX><BANKID>260<ACCTID>123<${tag}><DTPOSTED>20261218120000[-3:BRT]<TRNAMT>-149.90<FITID>bank-1<MEMO>Pagamento</${tag}><${tag}><DTPOSTED>20261219</DTPOSTED><TRNAMT>200.01</TRNAMT><FITID>bank-2</FITID><NAME>Recebimento</NAME></${tag}></OFX>`)
     assert.deepEqual(preview.rows.map(r => [r.date, r.amount, r.externalId]), [["2026-12-18", -14990, "bank-1"], ["2026-12-19", 20001, "bank-2"]])
-    assert.equal(preview.accountHint, "260 / 123")
+    assert.equal(preview.account.bankCode, "260")
+    assert.equal(preview.account.number, "123")
   }
+})
+
+test("dados OFX vêm da conta de origem; arquivo com várias contas é recusado", () => {
+  const movement = '<STMTTRN><DTPOSTED>20261105<TRNAMT>10.00<FITID>1<MEMO>Pix</STMTTRN>'
+  const account = '<BANKACCTFROM><BANKID>0260<BRANCHID>0001<ACCTID>0012345-6</BANKACCTFROM>'
+  const p = parseOfx(`<OFX><ORG>NU PAGAMENTOS S.A.</ORG>${account}<BANKACCTTO><BANKID>341<BRANCHID>123<ACCTID>other</BANKACCTTO>${movement}</OFX>`)
+  assert.equal(p.account.bankCode, "0260"); assert.equal(p.account.agency, "0001"); assert.equal(p.account.number, "0012345-6")
+  assert.throws(() => parseOfx(`<OFX>${account}${account.replace('0012345-6', '99999-9')}${movement}</OFX>`), /mais de uma conta/)
+})
+
+test("cabeçalho de PDF Nubank identifica conta própria sem usar conta do destinatário", () => {
+  const raw = `Empresa Exemplo\n00.000.000/0001-91 0001\tCNPJ Agência Conta\n123456789-0\na 01 DE NOVEMBRO DE 2026 30 DE NOVEMBRO DE\n2026 VALORES EM R$\nMovimentações\n05 NOV 2026 Total de entradas + 100,00\nTransferência recebida pelo Pix Cliente - OUTRO BANCO Agência: 9999 Conta: 987654-3\n100,00\nNu Pagamentos S.A. - Instituição de Pagamento\nCNPJ: 00.000.000/0001-91\nnubank.com.br/contatos#ouvidoria`
+  const account = detectStatementAccount(raw)
+  assert.deepEqual(account, { bank: "Nubank", bankCode: "260", agency: "0001", number: "123456789-0" })
+  assert.equal(detectStatementAccount('Movimentações\n05 NOV 2026 Total de entradas + 100,00\nTransferência recebida Agência: 9999 Conta: 987654-3'), null)
+})
+
+test("PDF que continua em outra página preserva resumo e limpa rodapés das descrições", () => {
+  const p = parsePdfStatement('Nubank\nAgência: 0001 Conta: 123456-7\n01 DE NOVEMBRO DE 2026\nSaldo inicial\nRendimento líquido\nTotal de entradas\nTotal de saídas\nSaldo final do período\n11,18\n+0,00\n+421,00\n-10,00\n422,18\nMovimentações\n23 NOV 2026 Total de entradas + 421,00\nTransferência recebida Cliente 21,00\nTem alguma dúvida? telefone do banco\nOuvidoria\nExtrato gerado dia teste 1 de 2\nEmpresa Exemplo\nCNPJ Agência Conta\n123456-7\n2026 VALORES EM R$\ncontinuação da identificação do cliente\nReembolso recebido pelo Pix Cliente 400,00\nTotal de saídas - 10,00\nPagamento Fornecedor 10,00')
+  assert.equal(p.rows.length, 3); assert.equal(p.openingBalance, 1118); assert.equal(p.startDate, "2026-11-01")
+  assert.ok(p.rows[0].description.includes('continuação'))
+  assert.ok(p.rows.every(r => !/Ouvidoria|Extrato gerado|CNPJ Agência/.test(r.description)))
+  assert.equal(p.rows[1].description, "Reembolso recebido pelo Pix Cliente")
+})
+
+test("contas são comparadas com máscara, zeros e código bancário, inclusive cadastros inativos", () => {
+  const a = { bank: "Nubank", agency: "0001", number: "0012345-6" }
+  assert.equal(matchBankAccount(a, { bank: "Nu Pagamentos S.A.", bankCode: "0260", agency: "1", number: "123456" }), "same")
+  assert.equal(matchBankAccount(a, { bank: "260", agency: "", number: "123456" }), "possible")
+  assert.equal(matchBankAccount(a, { bank: "341", agency: "1", number: "123456" }), "none")
+  let s = applyCommand(emptyState("Teste"), { type: "save", collection: "accounts", value: { id: "old", name: "Conta", type: "banco", ...a, openingBalance: 0, openingDate: "2026-01-01", active: false } })
+  assert.throws(() => applyCommand(s, { type: "save", collection: "accounts", value: { ...s.accounts[0], id: "new", bank: "Nu Pagamentos S.A.", bankCode: "260", agency: "1", number: "123456" } }), /Já existe uma conta/)
+  assert.equal(applyCommand(s, { type: "save", collection: "accounts", value: { ...s.accounts[0], active: true } }).accounts.length, 1)
 })
 
 test("CSV com aspas e colunas mapeadas distingue débito, crédito e saldo", () => {
@@ -126,6 +160,49 @@ test("histórico recebido não define DPS própria; homologação também é ign
   assert.equal(s.contacts[0].type, "fornecedor")
   assert.equal(s.contacts[0].document, issuer)
   assert.deepEqual(lastImportedDps(s.importedInvoices, recipient), [])
+})
+
+test("importação gera recebíveis pelo valor líquido, sem baixa e sem repetir ao reimportar", () => {
+  const documents = [doc("13", "26"), { ...doc(), netAmount: 530000 }]
+  const command = { type: "import-invoices", value: { documents, importContacts: true, receivables: { dueAt: "2026-12-30" } } }
+  let s = applyCommand(emptyState("Emitente", issuer), command)
+  assert.equal(s.bills.length, 2); assert.equal(s.payments.length, 0)
+  assert.deepEqual(s.bills.map(b => b.amount), [550000, 530000])
+  assert.ok(s.bills.every(b => b.dueAt === "2026-12-30" && b.invoiceId))
+  s = applyCommand(s, command)
+  assert.equal(s.bills.length, 2)
+  assert.equal(s.contacts.length, 1)
+})
+
+test("notas recebidas e de homologação não geram contas a receber na importação", () => {
+  const d = doc()
+  const received = applyCommand(emptyState("Tomador", recipient), { type: "import-invoices", value: { documents: [d], receivables: { dueAt: "2026-12-30" } } })
+  assert.equal(received.bills.length, 0)
+  const hml = applyCommand(emptyState("Emitente", issuer), { type: "import-invoices", value: { documents: [{ ...d, environment: "homologacao" }], receivables: { dueAt: "2026-12-30" } } })
+  assert.equal(hml.bills.length, 0)
+  assert.throws(() => applyCommand(received, { type: "invoice-receivable", value: { invoiceId: d.id, dueAt: "2026-12-30" } }), /emissão própria/)
+})
+
+test("nota já importada pode gerar recebível depois, com proteção contra vínculo repetido", () => {
+  const d = doc()
+  let s = applyCommand(emptyState("Emitente", issuer), { type: "import-invoices", value: { documents: [d] } })
+  s = applyCommand(s, { type: "invoice-receivable", value: { invoiceId: d.id, dueAt: "2026-12-30", amount: 550000 } })
+  assert.equal(s.bills.length, 1); assert.equal(s.contacts.length, 1)
+  assert.throws(() => applyCommand(s, { type: "invoice-receivable", value: { invoiceId: d.id, dueAt: "2026-12-30" } }), /já possui/)
+  assert.throws(() => applyCommand(s, { type: "invoice-receivable", value: { invoiceId: "another", dueAt: "2026-12-30" } }), /não encontrada/)
+  assert.throws(() => applyCommand(s, { type: "bill", value: { bill: { ...s.bills[0], id: "forged" }, count: 1 } }), /gerar ou vincular/)
+})
+
+test("vincula recebível já pago à nota preservando baixa e saldo", () => {
+  const d = doc()
+  let s = applyCommand(bankState(), { type: "import-invoices", value: { documents: [d], importContacts: true } })
+  s = applyCommand(s, { type: "bill", value: { bill: { id: "manual", type: "receber", contactId: s.contacts[0].id, description: "Recebível anterior", document: "14", issuedAt: d.issuedAt, dueAt: "2026-12-30", amount: d.amount }, count: 1 } })
+  s = applyCommand(s, { type: "pay", value: { id: "paid", billId: "manual", accountId: "bank", paidAt: "2026-12-18", amount: d.amount } })
+  assert.throws(() => applyCommand(s, { type: "invoice-receivable", value: { invoiceId: d.id, dueAt: "2026-12-30" } }), /Já existe um recebível/)
+  const before = accountBalance(s, "bank")
+  s = applyCommand(s, { type: "invoice-receivable", value: { invoiceId: d.id, existingBillId: "manual" } })
+  assert.equal(s.bills.length, 1); assert.equal(s.payments.length, 1)
+  assert.equal(s.bills[0].invoiceId, d.id); assert.equal(accountBalance(s, "bank"), before)
 })
 
 test("XML inválido, DTD, DPS isolada e excesso de profundidade são recusados", () => {
