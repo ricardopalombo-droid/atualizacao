@@ -14,7 +14,11 @@ Integrado ao mesmo aplicativo Next.js e ao projeto Vercel `atualizacao`. Rota pr
 - Recorrências com início/término e geração manual por competência, sem repetir a mesma competência.
 - Vendas com itens, descontos, parcelas e geração de recebíveis na confirmação.
 - Preparação de vendas de serviço, sem apresentar o rascunho como nota autorizada.
-- Importação bancária OFX e CSV (`id;data;descricao;valor`), deduplicação por FITID/conta, conciliação e reversão.
+- Menu Importações: XMLs/ZIP de NF-e e NFS-e com prévia, histórico por empresa e cadastro opcional dos clientes/fornecedores do XML. Preserva cadastro existente e completa apenas campos vazios; contatos com CPF/CNPJ igual não são duplicados. Não cria contas a pagar/receber automaticamente.
+- Extratos OFX/OFC, XLS/XLSX/CSV com mapeamento de colunas e PDF textual com leitura inicial de linhas/data/valor e agrupamento diário do Nubank. Prévia editável e confirmação por conta bancária antes de enviar os movimentos à conciliação.
+- Deduplicação por FITID/conta; na ausência de identificador, usa conteúdo normalizado e ocorrência. Ao trocar de formato, um mesmo movimento pode ter identificadores diferentes e deve ser revisado. A importação não gera baixas; a conciliação vincula um lançamento aberto ou uma baixa já registrada (sem duplicar o pagamento). Desvincular mantém a baixa.
+- Notas importadas aparecem nas relações e permitem baixar o XML original. NFS-e nacional com chave válida possui impressão no modelo DANFSe Padrão v2.1 (NT 008, retificação 1.03.01), logo oficial e QR Code de consulta nacional. NF-e e layouts municipais sem os dados nacionais continuam com espelho de conferência.
+- Referência da maior DPS por série encontrada em XMLs de NFS-e de emissão própria em produção. Não define a próxima DPS nem presume que o histórico importado está completo.
 - Relatórios básicos: contas a pagar, contas a receber, cadastros de pessoas e notas emitidas. CSV de contas/pessoas e impressão/PDF.
 - Alterações protegidas por versão para evitar sobrescrita concorrente; trilha de auditoria por comando e identificador de requisição.
 
@@ -31,12 +35,12 @@ Um administrador PalSys usa seu próprio espaço (`user:palsys-admin`); ele não
 
 ## Limites da primeira versão
 
-- A NFS-e ainda **não é transmitida**: faltam o fornecedor/adaptador fiscal, a gestão do certificado A1 e a homologação. Nenhum número fiscal, XML ou autorização é inventado. A relação de notas emitidas fica vazia até essa integração.
-- NF-e de produtos, cancelamento/substituição fiscal e recebimento de XML/ZIP ainda não estão implementados.
-- OCR de despesas, importação de extratos PDF/XLSX/OFC, códigos fiscais oficiais com pesquisa e automação de contratos de venda ainda precisam de integração. Hoje as recorrências geram contas, não notas/vendas automaticamente.
+- A NFS-e ainda **não é transmitida**: faltam o fornecedor/adaptador fiscal, a gestão do certificado A1 e a homologação. Nenhum número fiscal, XML ou autorização é inventado. A relação exibe o histórico importado por XML; não representa emissão feita pelo PalSys nem consulta a situação fiscal atual.
+- A emissão de NF-e de produtos e cancelamento/substituição fiscal ainda não estão implementados. A importação aceita NFS-e nacional, ABRASF básico e NF-e; DPS isolada, eventos e alguns layouts municipais específicos são recusados com aviso. XMLs não têm assinatura ou autorização verificadas e não são consultados na Fazenda.
+- OCR de despesas e de PDFs bancários digitalizados, códigos fiscais oficiais com pesquisa e automação de contratos de venda ainda precisam de integração. PDFs protegidos, sem texto selecionável ou com layout diferente podem ser recusados; valores sem direção identificada exigem edição/seleção na prévia. O modelo real do extrato Nubank ainda precisa ser validado com uma amostra do usuário. Hoje as recorrências geram contas, não notas/vendas automaticamente.
 - O catálogo de produtos tem quantidade inicial, mas ainda não movimenta estoque. Fotos, dimensões e classificação tributária completa de mercadorias ficam para a próxima etapa.
 - A autenticação reutiliza o site; não adiciona MFA nem cobrança/planos próprios do financeiro. A gestão de assinantes permanece no painel existente.
-- A conciliação cria a baixa a partir do movimento importado; o vínculo a uma baixa já existente não está implementado.
+- O DANFSe implementa o modelo Padrão (Anexo I); o Anexo II, DANFSe Especial, não está implementado. O documento representa o XML importado e não comprova a situação atual da nota. Eventos de cancelamento/substituição ainda não são consultados/importados automaticamente. Campos ausentes no XML ficam com traço; dados do cadastro atual não são acrescentados ao histórico fiscal. Impressão no navegador: A4, escala 100%, sem cabeçalhos/rodapés; Arial e Microsoft Sans Serif instaladas no equipamento são necessárias para reproduzir as fontes prescritas.
 - A listagem de empresas carrega a primeira ao entrar. Cadastros limitados por esquema para controlar o tamanho das requisições. A persistência usa um documento JSON por empresa com controle de versão; para alto volume, migrar gradualmente para tabelas transacionais por entidade.
 - A demonstração armazena dados fictícios no `localStorage`; o modo real utiliza exclusivamente o servidor/Supabase e nunca recorre ao armazenamento local em caso de erro.
 
@@ -54,3 +58,23 @@ Sem menu Contabilidade, plano de contas, exportação contábil, DRE, dashboard 
 ## Publicação
 
 O código pode ser enviado ao repositório `ricardopalombo-droid/atualizacao`, cuja branch principal já está ligada à Vercel. A publicação do código não executa a migração do banco automaticamente. Os caminhos financeiros exigem login; a demonstração usa apenas dados fictícios.
+
+## Limites e verificação das importações
+
+- Extrato: até 3 MB, 2.000 movimentos por confirmação e PDF de até 40 páginas. Planilhas: primeira aba, até 60 colunas; outras abas devem ser exportadas separadamente. O formato OFX é preferível ao PDF. Valores positivos são entradas e negativos são saídas. Saldos e totais identificados não são importados como movimentos.
+- XML/ZIP: até 50 XMLs por lote, 200 KB por XML e 600 KB descompactados. Arquivos que não correspondem à empresa selecionada são recusados. Erros individuais são apresentados na prévia; a gravação dos selecionados é transacional. Lotes de comandos maiores que o limite da API devem ser divididos. O XML permanece no estado da empresa; não há upload dos exemplos do usuário para o repositório.
+- Banco: o estado JSON usa os mesmos `finance_workspaces`/`finance_audit`, sem migração adicional. O novo campo `importedInvoices` tem padrão vazio para estados anteriores.
+- A API de extração de PDF exige sessão e acesso à empresa, não usa IA nem transmite extratos a serviços de terceiros. OFX/planilhas/XML são lidos no navegador e gravados apenas após confirmação. O ambiente de demonstração não utiliza a API autenticada para PDFs.
+- Testes: parser OFX/OFC, CSV com aspas, XLS/XLSX, texto representativo de PDF Nubank, centavos/sinais, repetição, conciliação de baixa existente, isolamento de empresa, XML nacional, tomador, maior DPS por série, campos ausentes e impressão sem HTML executável.
+- Amostras fornecidas: notas 13/14, DPS 26/27, série 23, reconhecidas por validação local. Ambos os XMLs geram um único cadastro de tomador por CPF/CNPJ. Os XMLs não contêm endereço do tomador ou inscrição municipal do emitente, embora esses dados apareçam nos PDFs de referência.
+- Referência oficial para continuidade do DANFSe: [NT 008 v1.03, publicada em dezembro de 2026](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-v1-03.pdf). A notícia de maio menciona um prazo anterior; a versão 1.03 registra a suspensão da API em 03/08/2026. A NT 005 trata de mudanças no XML RTC e não substitui a especificação de impressão.
+
+## DANFSe Padrão v2.1
+
+- Referência: [NT 008, retificação 1.03.01 de 15/12/2026](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20261215-v-1-03-01.pdf), Anexo I. Usa A4 retrato, margem de 1,5 mm, borda de 1 pt, divisórias de 0,5 pt, sombreamento de 5%, títulos Arial e conteúdo Microsoft Sans Serif, fontes e corpo conforme itens 2.4 a 2.4.4. O canhoto opcional foi suprimido para ampliar as informações complementares.
+- Logo oficial do portal e tabela de 5.571 municípios do IBGE incluídas como arquivos estáticos. A visualização não envia a nota a geradores externos ou ao IBGE. O QR Code é gerado localmente com correção M, área de silêncio e tamanho de 20 mm; aponta para `https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=` com os 50 caracteres da chave do XML.
+- Releitura do XML ao imprimir para aproveitar campos que não existiam no importador anterior. Blocos de prestador, tomador, destinatário, intermediário, serviço, ISSQN, federais, IBS/CBS, Simples, totais e informações complementares, com supressões permitidas. Total de ajustes ISSQN usa `vAjusteBCISSQN + vCalcAjusteBCISSQN`, conforme a retificação de dezembro. Soma monetária com centavos inteiros `BigInt`.
+- Dados ausentes não são estimados: base de cálculo, inscrição municipal e endereço do tomador só constam quando disponíveis no XML. Municípios e UF são traduzidos por códigos da tabela IBGE. Ambiente gerador é lido de `ambGer`, não é fixado em 1.
+- Homologação contém aviso vermelho. O código `cStat=102` é decisão judicial, não cancelamento. Marcas de cancelamento/substituição só podem ser fornecidas pela opção interna de evento conhecido; a tela atual não cria esse estado a partir de um código de processamento.
+- A impressão aguarda logo, tabela e fontes; bloqueia documentos que excedam uma página A4. O modelo não redimensiona fontes para caber conteúdo excessivo nem produz uma segunda página de DANFSe.
+- Validação local com os XMLs privados das notas 13 e 14: ambos em uma página A4, fontes Arial/Microsoft Sans Serif verificadas no PDF e QR Code decodificado por leitor independente no arquivo rasterizado a 300 dpi. Os exemplos privados não fazem parte do repositório.
