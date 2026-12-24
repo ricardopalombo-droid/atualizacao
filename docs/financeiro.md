@@ -89,3 +89,5 @@ O código pode ser enviado ao repositório `ricardopalombo-droid/atualizacao`, c
 - XML: “Gerar contas a receber” fica marcado por padrão a cada novo lote. O valor é `netAmount` quando informado, senão o total da nota. Vencimento editável, cliente cadastrado pelo XML, criação em aberto e sem pagamento automático. Pode ser desmarcado antes da importação.
 - Notas já importadas têm “Gerar conta a receber” no histórico: cria recebível com vencimento/valor revisados ou vincula um lançamento existente, preservando valores e baixas. O vínculo `invoiceId` impede repetição, inclusive ao reimportar. Recebíveis manuais com mesmo número/cliente/valor exigem vínculo, em vez de criar outra conta.
 - Não é necessária nova migração SQL. `bankCode` tem padrão vazio e `invoiceId` é opcional para estados anteriores.
+
+O histórico de XMLs mostra todos os meses por padrão, com opção de limitar ao mês selecionado. A prévia de importação permite informar um vencimento individual em cada nota elegível para conta a receber.

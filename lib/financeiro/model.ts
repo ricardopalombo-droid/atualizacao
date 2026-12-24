@@ -143,7 +143,7 @@ export function applyCommand(source: FinanceState, command: Command): FinanceSta
       if (!before) s.bankEntries.push(e)
     }
   } else if (command.type === "import-invoices") {
-    const { documents: docs, importContacts, receivables } = z.object({ documents: z.array(importedInvoiceSchema).min(1).max(50), importContacts: z.boolean().default(false), receivables: z.object({ dueAt: date }).optional() }).parse(command.value)
+    const { documents: docs, importContacts, receivables } = z.object({ documents: z.array(importedInvoiceSchema).min(1).max(50), importContacts: z.boolean().default(false), receivables: z.object({ dueAt: date.optional(), dates: z.record(id, date).optional() }).optional() }).parse(command.value)
     const document = s.company.document.replace(/[^a-z0-9]/gi, "").toUpperCase()
     if (!document) throw new Error("Preencha o CPF/CNPJ da empresa antes de importar notas")
     for (const doc of docs) {
@@ -165,7 +165,7 @@ export function applyCommand(source: FinanceState, command: Command): FinanceSta
         }
       }
       const saved = existing ?? doc
-      if (receivables && saved.environment === "producao" && documentKey(saved.issuer.document) === document && !s.bills.some(b => b.invoiceId === saved.id) && (saved.netAmount ?? saved.amount) > 0) invoiceReceivable(s, saved, receivables.dueAt)
+      if (receivables && saved.environment === "producao" && documentKey(saved.issuer.document) === document && !s.bills.some(b => b.invoiceId === saved.id) && (saved.netAmount ?? saved.amount) > 0) invoiceReceivable(s, saved, receivables.dates?.[doc.id] ?? receivables.dueAt)
     }
   } else if (command.type === "invoice-receivable") {
     const v = z.object({ invoiceId: id, dueAt: date.optional(), amount: money.refine(v => v > 0).optional(), existingBillId: id.optional() }).parse(command.value)

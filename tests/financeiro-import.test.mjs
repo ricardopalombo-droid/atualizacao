@@ -271,3 +271,18 @@ test("DANFSe calcula ajustes ISSQN corrigidos e tributos com centavos exatos", (
   const newer = invoicePrintHtml({ ...d, xml: d.xml.replace("<dCompet>2026-12-18</dCompet>", "<dCompet>2027-01-18</dCompet>") })
   assert.ok(!newer.includes("PIS - Débito Apuração Própria"))
 })
+
+
+test("lote de quatro notas preserva vencimentos individuais e recusa data ausente", () => {
+  const documents = [doc("11", "24"), doc("12", "25"), doc("13", "26"), doc("14", "27")]
+  const dueDates = ["2026-12-20", "2026-12-28", "2027-01-05", "2027-02-10"]
+  const dates = Object.fromEntries(documents.map((d, i) => [d.id, dueDates[i]]))
+  const initial = emptyState("Emitente", issuer)
+  const command = { type: "import-invoices", value: { documents, receivables: { dates } } }
+  const result = applyCommand(initial, command)
+  assert.equal(result.importedInvoices.length, 4)
+  assert.deepEqual(documents.map(d => result.bills.find(b => b.invoiceId === d.id).dueAt), dueDates)
+  assert.equal(applyCommand(result, command).bills.length, 4)
+  assert.throws(() => applyCommand(initial, { ...command, value: { ...command.value, receivables: { dates: { [documents[0].id]: dueDates[0] } } } }), /vencimento/)
+  assert.equal(initial.bills.length, 0)
+})
