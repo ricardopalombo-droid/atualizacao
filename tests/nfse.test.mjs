@@ -28,6 +28,7 @@ const {fiscalFingerprint}=await import("../lib/financeiro/nfse/snapshot.ts")
 const {dpsEmissionTime}=await import("../lib/financeiro/nfse/emission-time.ts")
 const {reserveFreshAttempt}=await import("../lib/financeiro/nfse/retry.ts")
 const {prepareWithoutIm}=await import("../lib/financeiro/nfse/prepare-without-im.ts")
+const {validNfseAccessKey}=await import("../lib/financeiro/nfse/access-key.ts")
 const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.municipalRegistration="12345";return s}
 const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
 const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
@@ -153,4 +154,30 @@ test("transporte: gzip e consulta sem reenvio, sem aceitar produção ou outro e
  assert.equal(found.status,"authorized");assert.deepEqual(calls,[`/dps/${built.id}`,`/nfse/${key}`])
  await assert.rejects(transport.consultDps(credentials,expected,async()=>({status:404,data:{}})),/Não é feito reenvio/)
  await assert.rejects(transport.nationalRequest("https://example.invalid",credentials),/inválida/)
+})
+
+test("chave v1.02 alfanumérica: consulta recupera a mesma DPS por GET e permite DANFSe de homologação",async()=>{
+ const {parseInvoiceXml}=await import('../lib/financeiro/invoice-import.ts'),{nationalDanfseData}=await import('../lib/financeiro/invoice-print.ts')
+ const built=dps.buildDps(state(),config(),source,address,"6"),key="1".repeat(45)+"AB1Z8",expected={dpsId:built.id,document},credentials={pfx,password:"test-pass"}
+ assert.equal(key.length,50);assert.equal(validNfseAccessKey(key),true);assert.equal(validNfseAccessKey("1".repeat(50)),true)
+ for(const invalid of [key.toLowerCase(),key.slice(1),key+"1","A"+key.slice(1),key.slice(0,-1)+"A",key.slice(0,24)+"A"+key.slice(25),50,null])assert.equal(validNfseAccessKey(invalid),false)
+ const xml=`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${key}"><nNFSe>6</nNFSe><dhProc>2026-12-29T12:00:00Z</dhProc><emit><CNPJ>${document}</CNPJ><xNome>Emitente teste</xNome></emit><valores><vLiq>5500.00</vLiq></valores>${built.xml.replace(/^<\?xml[^>]*>/,"")}</infNFSe></NFSe>`
+ const data={chaveAcesso:key,nfseXmlGZipB64:gzipSync(xml).toString("base64")}
+ assert.equal(transport.authorizedXml(data,expected).key,key)
+ const calls=[]
+ const result=await transport.consultDps(credentials,expected,async(route,c,body)=>{calls.push(route);assert.equal(body,undefined,"Recuperação nunca envia XML ou executa POST");return {status:200,data:route.startsWith('/dps/')?{ChaveAcesso:key}:{ChaveAcesso:key,NfseXmlGZipB64:data.nfseXmlGZipB64}}})
+ assert.equal(result.status,'authorized');assert.equal(result.xml,xml);assert.deepEqual(calls,[`/dps/${built.id}`,`/nfse/${key}`])
+ const print=nationalDanfseData(parseInvoiceXml(result.xml,'homologacao.xml'));assert.equal(print.key,key);assert.match(print.consultationUrl,/www\.producaorestrita\.nfse\.gov\.br/)
+ assert.throws(()=>transport.authorizedXml({...data,chaveAcesso:"2".repeat(50)},expected),/não corresponde/)
+})
+
+test("consulta diferencia erro HTTP, erro singular, chave inválida e consulta sem prefixo, sem reenvio",async()=>{
+ const built=dps.buildDps(state(),config(),source,address,"6"),expected={dpsId:built.id,document},credentials={pfx,password:'test-pass'}
+ assert.deepEqual(transport.responseErrors({erro:{Codigo:'E9999',Descricao:'Consulta recusada'}}),['E9999: Consulta recusada'])
+ await assert.rejects(transport.consultDps(credentials,expected,async()=>({status:403,data:{erro:{Codigo:'E9999',Descricao:'Consulta recusada'}}})),/HTTP 403.*E9999: Consulta recusada/)
+ await assert.rejects(transport.consultDps(credentials,expected,async()=>({status:200,data:{tipoAmbiente:2,idDps:built.id}})),/HTTP 200.*tipoAmbiente, idDps/)
+ let paths=[]
+ await assert.rejects(transport.consultDps(credentials,expected,async(route,c,body)=>{paths.push(route);assert.equal(body,undefined);return {status:404,data:{}}}),/HTTP 404.*Não é feito reenvio/)
+ assert.deepEqual(paths,[`/dps/${built.id}`,`/dps/${built.id.slice(3)}`])
+ await assert.rejects(transport.consultDps(credentials,{...expected,dpsId:'invalid'},async()=>{throw new Error('Não deve consultar')}),/Identificador/)
 })

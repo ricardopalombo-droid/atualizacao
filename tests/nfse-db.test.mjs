@@ -4,6 +4,12 @@ import {readFile} from "node:fs/promises"
 import {randomUUID} from "node:crypto"
 import {PGlite} from "@electric-sql/pglite"
 import {reserveFreshAttempt} from "../lib/financeiro/nfse/retry.ts"
+import {registerHooks} from "node:module"
+import {existsSync} from "node:fs"
+import {fileURLToPath,pathToFileURL} from "node:url"
+import {resolve,dirname} from "node:path"
+registerHooks({resolve(s,c,next){const local=s.startsWith('.')&&c.parentURL?.startsWith('file:')?resolve(dirname(fileURLToPath(c.parentURL)),s):null;return next(local&&existsSync(local+'.ts')?pathToFileURL(local+'.ts').href:s,c)}})
+const {finishFiscalAttempt}=await import('../lib/financeiro/nfse/finish-attempt.ts')
 const db=new PGlite(), hash="a".repeat(64)
 const rpc=async(name,args)=>(await db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) as result`,args)).rows[0]?.result
 before(async()=>{
@@ -68,4 +74,31 @@ test('SQL: nova tentativa de rejeição usa outro número, guarda o erro e não 
  assert.equal((await reserve(f,'source-1',hash,first.request_id)).id,first.id)
  await assert.rejects(rpc('finance_nfse_start',[...f.args,first.id,'transmit']),/já iniciada/)
  await assert.rejects(rpc('finance_nfse_start',[...f.args,fresh.id,'transmit']),/já iniciada/)
+})
+
+function finalizerAdapter(){
+ return {
+  async rpc(name,a){assert.equal(name,'finance_wa_assert_scope');try{await rpc(name,[a.p_workspace,a.p_tenant,a.p_actor]);return {error:null}}catch(e){return {error:{code:e.code}}}},
+  from(table){assert.equal(table,'finance_nfse_attempts');return {update(v){const filters={};const chain={eq(k,value){filters[k]=value;return chain},select(k){assert.equal(k,'id');return chain},async maybeSingle(){
+   assert.deepEqual(Object.keys(filters).sort(),['id','operation_token','status','tenant_key','workspace_id'])
+   const r=await db.query('update finance_nfse_attempts set status=$1,response_xml=$2,access_key=$3,errors=$4::jsonb,operation_token=$5,updated_at=$6 where id=$7 and workspace_id=$8 and tenant_key=$9 and operation_token=$10 and status=$11 returning id',[v.status,v.response_xml,v.access_key,JSON.stringify(v.errors),v.operation_token,v.updated_at,filters.id,filters.workspace_id,filters.tenant_key,filters.operation_token,filters.status]);return {data:r.rows[0]||null,error:null}
+  }};return chain}}}
+ }
+}
+test('persistência: recupera autorização alfanumérica com escopo e token, sem criar nova DPS',async()=>{
+ const f=await fixture(),a=await reserve(f),key='1'.repeat(45)+'AB1Z8'
+ await db.query("update finance_nfse_attempts set status='prepared',request_xml='<DPS/>' where id=$1",[a.id])
+ const token=await rpc('finance_nfse_start',[...f.args,a.id,'transmit'])
+ await rpc('finance_nfse_finish',[...f.args,a.id,token,'unknown',null,null,['Resposta pendente']])
+ const consultationToken=await rpc('finance_nfse_start',[...f.args,a.id,'consult'])
+ const scope={p_workspace:f.workspace,p_tenant:f.tenant,p_actor:f.user,p_attempt:a.id,p_token:consultationToken},result={status:'authorized',xml:'<NFSe/>',key,errors:[]},adapter=finalizerAdapter()
+ assert.equal(await finishFiscalAttempt(adapter,{...scope,p_token:randomUUID()},result),false)
+ assert.equal(await finishFiscalAttempt(adapter,scope,result),true)
+ assert.equal(await finishFiscalAttempt(adapter,scope,result),false)
+ const saved=(await db.query('select status,access_key,operation_token from finance_nfse_attempts where id=$1',[a.id])).rows[0]
+ assert.deepEqual(saved,{status:'authorized',access_key:key,operation_token:null})
+ assert.equal((await db.query('select count(*)::int as n from finance_nfse_attempts where workspace_id=$1',[f.workspace])).rows[0].n,1)
+ assert.equal((await reserve(f)).id,a.id)
+ await assert.rejects(finishFiscalAttempt(adapter,scope,{...result,key:'invalid'}),/Resultado fiscal inválido/)
+ await db.query('update app_users set is_active=false where id=$1',[f.user]);await assert.rejects(finishFiscalAttempt(adapter,scope,result),/acesso à empresa/)
 })

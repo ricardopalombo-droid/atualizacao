@@ -8,6 +8,7 @@ import { buildDps, fiscalPendencies, signDps, sourceFromState, validateDps } fro
 import { consultDps, transmitDps } from "./transport"
 import { fiscalFingerprint as fingerprint } from "./snapshot"
 import { reserveFreshAttempt } from "./retry"
+import { finishFiscalAttempt } from "./finish-attempt"
 import { fiscalConfigSchema, nationalAddressSchema, NfseError, type FiscalConfig } from "./types"
 
 function check(error: { code?: string; message?: string } | null) {
@@ -98,9 +99,8 @@ export async function executeNfse(session: AppSession, workspaceId: string, atte
   } catch (error) {
     result = { status: "unknown", xml: "", key: "", errors: [error instanceof NfseError ? error.message : "A SEFIN não confirmou o processamento. Consulte a DPS."] }
   }
-  const finished = await db.rpc("finance_nfse_finish", { ...args, p_attempt: attemptId, p_token: started.data, p_status: result.status, p_xml: result.xml || null, p_key: result.key || null, p_errors: result.errors })
-  check(finished.error)
-  if (!finished.data) throw new NfseError("O resultado está sendo conciliado. Atualize e consulte a DPS.", 409)
+  const finished = await finishFiscalAttempt(db, { ...args, p_attempt: attemptId, p_token: started.data }, result)
+  if (!finished) throw new NfseError("O resultado está sendo conciliado. Atualize e consulte a DPS.", 409)
   return nfseStatus(session, workspaceId)
 }
 export async function nfseXml(session: AppSession, workspaceId: string, attemptId: string) {

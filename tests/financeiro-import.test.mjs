@@ -4,7 +4,12 @@ import * as XLSX from "xlsx"
 import { parseOfx, parseCsv, parseTable, suggestColumns, parsePdfStatement, statementEntries, importAmount, importDate, detectStatementAccount } from "../lib/financeiro/bank-import.ts"
 import { parseInvoiceXml, lastImportedDps } from "../lib/financeiro/invoice-import.ts"
 import { importedInvoiceSchema, emptyState, applyCommand, accountBalance, matchBankAccount } from "../lib/financeiro/model.ts"
-import { invoicePrintHtml, nationalDanfseData } from "../lib/financeiro/invoice-print.ts"
+import { registerHooks } from "node:module"
+import { existsSync } from "node:fs"
+import { resolve, dirname } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
+registerHooks({ resolve(s,c,next) { const local=s.startsWith(".")&&c.parentURL?.startsWith("file:")?resolve(dirname(fileURLToPath(c.parentURL)),s):null; return next(local&&existsSync(local+".ts")?pathToFileURL(local+".ts").href:s,c) } })
+const { invoicePrintHtml, nationalDanfseData } = await import("../lib/financeiro/invoice-print.ts")
 
 const issuer = "33000167000101", recipient = "00000000000191"
 function xml(number = "14", dps = "27", document = issuer) {

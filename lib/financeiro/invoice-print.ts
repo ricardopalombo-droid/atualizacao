@@ -1,6 +1,7 @@
 import type { ImportedInvoice } from "./model"
 import qrcode from "qrcode-generator"
 import { XMLParser, XMLValidator } from "fast-xml-parser"
+import { validNfseAccessKey } from "./nfse/access-key"
 
 const escape = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!)
 function mirrorInvoiceHtml(doc: ImportedInvoice) {
@@ -73,8 +74,9 @@ export function nationalDanfseData(doc: ImportedInvoice) {
   const inf = find(tree)
   if (!inf) return null
   const dps = obj(node(inf, "DPS", "infDPS")), key = tag(inf, "@Id").replace(/^NFS/, "")
-  if (!/^\d{50}$/.test(key) || !["1", "2"].includes(tag(dps, "tpAmb"))) return null
-  return { inf, dps, key, consultationUrl: `https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=${key}` }
+  if (!validNfseAccessKey(key) || !["1", "2"].includes(tag(dps, "tpAmb"))) return null
+  const consultationHost = tag(dps, "tpAmb") === "2" ? "www.producaorestrita.nfse.gov.br" : "www.nfse.gov.br"
+  return { inf, dps, key, consultationUrl: `https://${consultationHost}/ConsultaPublica/?tpc=1&chave=${key}` }
 }
 
 function nationalDanfseHtml(data: NonNullable<ReturnType<typeof nationalDanfseData>>, options: DanfseOptions) {
