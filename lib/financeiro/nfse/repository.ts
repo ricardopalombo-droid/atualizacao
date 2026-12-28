@@ -1,5 +1,4 @@
 import "server-only"
-import { createHash } from "node:crypto"
 import type { AppSession } from "@/lib/auth-session"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { loadWorkspace } from "../repository"
@@ -7,6 +6,7 @@ import { financeTenantKey, FinanceError } from "../access"
 import { sealCertificate, openCertificate, inspectCertificate, certificateStorageReady } from "./certificate"
 import { buildDps, fiscalPendencies, signDps, sourceFromState, validateDps } from "./dps"
 import { consultDps, transmitDps } from "./transport"
+import { fiscalFingerprint as fingerprint } from "./snapshot"
 import { fiscalConfigSchema, nationalAddressSchema, NfseError, type FiscalConfig } from "./types"
 
 function check(error: { code?: string; message?: string } | null) {
@@ -43,7 +43,6 @@ export async function saveNfseSettings(session: AppSession, workspaceId: string,
   check(saved.error)
   return nfseStatus(session, workspaceId)
 }
-function fingerprint(source: unknown, address: unknown, config: unknown, certificate: string) { return createHash("sha256").update(JSON.stringify({ source, address, config, certificate })).digest("hex") }
 export async function prepareNfse(session: AppSession, workspaceId: string, kind: "sale" | "draft", sourceId: string, rawAddress: unknown, requestId: string) {
   const { db, workspace, settings, tenant, args } = await scope(session, workspaceId)
   if (!settings?.certificate_cipher) throw new NfseError("Cadastre o certificado A1 antes de preparar a DPS de teste.")

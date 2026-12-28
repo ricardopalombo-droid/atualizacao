@@ -5,6 +5,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { resolve, dirname } from "node:path"
 import { gzipSync, gunzipSync } from "node:zlib"
+import { createHash } from "node:crypto"
 import forge from "node-forge"
 import { SignedXml } from "xml-crypto"
 import { DOMParser } from "@xmldom/xmldom"
@@ -23,10 +24,30 @@ function fixtureCertificate({expired=false,doc=document,issuer="ICP-Brasil"}={})
  return Buffer.from(a.toDer(p12).getBytes(),"binary")
 }
 const pfx=fixtureCertificate()
+const {fiscalFingerprint}=await import("../lib/financeiro/nfse/snapshot.ts")
 const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.municipalRegistration="12345";return s}
 const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
 const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
 const source={kind:"draft",id:"draft-test",recipientName:"Cliente & teste",recipientDocument:recipient,recipientEmail:"",description:"Consultoria <teste> & apoio",amount:550000,competence:"2026-12-29",serviceCode:"",municipalServiceCode:"",nbs:""}
+test("snapshot fiscal preserva DPS já preparada após reordenação JSONB do endereço",()=>{
+ const normalized=types.nationalAddressSchema.parse(address), settings={config:config(),company:state().company}, certificate="test-certificate-fingerprint"
+ const legacy=(a)=>createHash("sha256").update(JSON.stringify({source,address:a,config:settings,certificate})).digest("hex")
+ const stored=JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(normalized).sort(([a],[b])=>a.length-b.length||a.localeCompare(b)))))
+ assert.notEqual(legacy(normalized),legacy(stored),"Reproduz o falso conflito anterior")
+ assert.equal(fiscalFingerprint(source,stored,settings,certificate),legacy(normalized),"DPS existente continua válida sem trocar seu hash ou XML")
+ assert.equal(fiscalFingerprint(source,stored,settings,certificate),fiscalFingerprint(source,normalized,settings,certificate))
+})
+test("snapshot fiscal continua bloqueando alterações reais em dados e certificado",()=>{
+ const settings={config:config(),company:state().company}, certificate="test-certificate-fingerprint", expected=fiscalFingerprint(source,address,settings,certificate)
+ for(const args of [
+  [{...source,amount:source.amount+1},address,settings,certificate],
+  [source,{...address,number:"2"},settings,certificate],
+  [source,{...address,postalCode:"01001001"},settings,certificate],
+  [source,address,{...settings,config:{...settings.config,series:"2"}},certificate],
+  [source,address,{...settings,company:{...settings.company,municipalRegistration:"67890"}},certificate],
+  [source,address,settings,"another-certificate"],
+ ]) assert.notEqual(fiscalFingerprint(...args),expected)
+})
 test("A1: senha, CNPJ, validade e titular são conferidos sem confiar em certificado sintético",()=>{
  const c=certs.inspectCertificate(pfx,"test-pass",document);assert.equal(c.metadata.document,document);assert.match(c.metadata.name,/TEST ONLY/)
  assert.throws(()=>certs.inspectCertificate(pfx,"wrong",document),/senha/)
