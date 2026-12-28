@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {readFile} from "node:fs/promises"
 import {randomUUID} from "node:crypto"
 import {PGlite} from "@electric-sql/pglite"
+import {reserveFreshAttempt} from "../lib/financeiro/nfse/retry.ts"
 const db=new PGlite(), hash="a".repeat(64)
 const rpc=async(name,args)=>(await db.query(`select public.${name}(${args.map((_,i)=>'$'+(i+1)).join(',')}) as result`,args)).rows[0]?.result
 before(async()=>{
@@ -52,4 +53,19 @@ test('SQL: certificado só no servidor, acesso negado a outro assinante e usuár
  await db.query('update app_users set is_active=false where id=$1',[f.user]);await assert.rejects(reserve(f),/denied/)
  const result=(await db.query("select has_table_privilege('anon','finance_nfse_settings','select') a, has_table_privilege('authenticated','finance_nfse_settings','select') b, has_function_privilege('anon','finance_nfse_save(uuid,text,text,jsonb,bigint,text,jsonb,boolean)','execute') c, relrowsecurity from pg_class where relname='finance_nfse_settings'")).rows[0]
  assert.deepEqual(result,{a:false,b:false,c:false,relrowsecurity:true})
+})
+test('SQL: nova tentativa de rejeição usa outro número, guarda o erro e não libera envio duplicado',async()=>{
+ const f=await fixture(),first=await reserve(f)
+ await db.query("update finance_nfse_attempts set status='prepared',request_xml='<DPS/>' where id=$1",[first.id])
+ const token=await rpc('finance_nfse_start',[...f.args,first.id,'transmit'])
+ await rpc('finance_nfse_finish',[...f.args,first.id,token,'rejected',null,null,['E0008']])
+ const request=randomUUID()
+ const fresh=await reserveFreshAttempt(request,()=>reserve(f,'source-1',hash,request),id=>db.query("update finance_nfse_attempts set status='superseded' where id=$1 and workspace_id=$2 and tenant_key=$3 and status='rejected'",[id,f.workspace,f.tenant]))
+ assert.notEqual(fresh.id,first.id);assert.equal(fresh.dps_number,2);assert.equal(fresh.status,'preparing')
+ const old=(await db.query('select status,errors from finance_nfse_attempts where id=$1',[first.id])).rows[0]
+ assert.deepEqual(old,{status:'superseded',errors:['E0008']})
+ assert.equal((await reserve(f,'source-1',hash,request)).id,fresh.id)
+ assert.equal((await reserve(f,'source-1',hash,first.request_id)).id,first.id)
+ await assert.rejects(rpc('finance_nfse_start',[...f.args,first.id,'transmit']),/já iniciada/)
+ await assert.rejects(rpc('finance_nfse_start',[...f.args,fresh.id,'transmit']),/já iniciada/)
 })

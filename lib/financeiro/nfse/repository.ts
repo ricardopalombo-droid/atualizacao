@@ -7,6 +7,7 @@ import { sealCertificate, openCertificate, inspectCertificate, certificateStorag
 import { buildDps, fiscalPendencies, signDps, sourceFromState, validateDps } from "./dps"
 import { consultDps, transmitDps } from "./transport"
 import { fiscalFingerprint as fingerprint } from "./snapshot"
+import { reserveFreshAttempt } from "./retry"
 import { fiscalConfigSchema, nationalAddressSchema, NfseError, type FiscalConfig } from "./types"
 
 function check(error: { code?: string; message?: string } | null) {
@@ -51,9 +52,14 @@ export async function prepareNfse(session: AppSession, workspaceId: string, kind
   buildDps(workspace.state, config, source, address, String(settings.next_number))
   const credentials = openCertificate(settings.certificate_cipher, workspaceId, tenant), inspected = inspectCertificate(Buffer.from(credentials.pfx, "base64"), credentials.password, workspace.state.company.document)
   const hash = fingerprint(source, address, { config, company: workspace.state.company }, inspected.metadata.fingerprint)
-  const reserved = await db.rpc("finance_nfse_reserve", { ...args, p_request: requestId, p_source_kind: kind, p_source_id: sourceId, p_hash: hash, p_summary: { ...source, address, environment: "homologacao", layout: "1.02" } })
-  check(reserved.error)
-  const attempt = reserved.data
+  const attempt = await reserveFreshAttempt(requestId, async () => {
+    const reserved = await db.rpc("finance_nfse_reserve", { ...args, p_request: requestId, p_source_kind: kind, p_source_id: sourceId, p_hash: hash, p_summary: { ...source, address, environment: "homologacao", layout: "1.02" } })
+    check(reserved.error)
+    return reserved.data
+  }, async id => {
+    const replaced = await db.from("finance_nfse_attempts").update({ status: "superseded", updated_at: new Date().toISOString() }).eq("id", id).eq("workspace_id", workspaceId).eq("tenant_key", tenant).eq("status", "rejected")
+    check(replaced.error)
+  })
   if (attempt.status !== "preparing" || attempt.request_id !== requestId) return nfseStatus(session, workspaceId)
   try {
     const dps = buildDps(workspace.state, config, source, address, String(attempt.dps_number))

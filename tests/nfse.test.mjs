@@ -25,10 +25,32 @@ function fixtureCertificate({expired=false,doc=document,issuer="ICP-Brasil"}={})
 }
 const pfx=fixtureCertificate()
 const {fiscalFingerprint}=await import("../lib/financeiro/nfse/snapshot.ts")
+const {dpsEmissionTime}=await import("../lib/financeiro/nfse/emission-time.ts")
+const {reserveFreshAttempt}=await import("../lib/financeiro/nfse/retry.ts")
 const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.municipalRegistration="12345";return s}
 const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
 const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
 const source={kind:"draft",id:"draft-test",recipientName:"Cliente & teste",recipientDocument:recipient,recipientEmail:"",description:"Consultoria <teste> & apoio",amount:550000,competence:"2026-12-29",serviceCode:"",municipalServiceCode:"",nbs:""}
+test("horário da DPS usa Brasília, preserva o instante e trata a virada de dia",async()=>{
+ for(const [instant,expected] of [["2026-12-28T23:00:36.999Z","2026-12-28T20:00:36-03:00"],["2026-12-29T01:00:00Z","2026-12-28T22:00:00-03:00"],["2027-01-01T03:00:00Z","2027-01-01T00:00:00-03:00"]]){
+  const now=new Date(instant), actual=dpsEmissionTime(now)
+  assert.equal(actual,expected);assert.equal(Date.parse(actual),Math.floor(now.getTime()/1000)*1000)
+ }
+ const cert=certs.inspectCertificate(pfx,"test-pass",document), built=dps.buildDps(state(),config(),source,address,"3",new Date("2026-12-29T01:00:00Z"))
+ assert.match(built.xml,/<dhEmi>2026-12-28T22:00:00-03:00<\/dhEmi>/)
+ await dps.validateDps(dps.signDps(built.xml,cert.privateKey,cert.certPem))
+})
+test("nova preparação substitui só rejeição definitiva; não repete pedido nem resultado incerto",async()=>{
+ let current={id:"old",request_id:"old-request",status:"rejected"}, calls=0, replaced=[]
+ const reserve=async()=>{calls++;return current}
+ const supersede=async id=>{replaced.push(id);current={id:"new",request_id:"new-request",status:"preparing"}}
+ assert.equal((await reserveFreshAttempt("new-request",reserve,supersede)).id,"new");assert.deepEqual(replaced,["old"]);assert.equal(calls,2)
+ for(const status of ["rejected","unknown","submitting","authorized","prepared","preparing"]){
+  current={id:"same",request_id:"same-request",status};calls=0;replaced=[]
+  const request=status==="rejected"?"same-request":"different-request"
+  assert.equal((await reserveFreshAttempt(request,reserve,supersede)).id,"same");assert.equal(calls,1);assert.deepEqual(replaced,[])
+ }
+})
 test("snapshot fiscal preserva DPS já preparada após reordenação JSONB do endereço",()=>{
  const normalized=types.nationalAddressSchema.parse(address), settings={config:config(),company:state().company}, certificate="test-certificate-fingerprint"
  const legacy=(a)=>createHash("sha256").update(JSON.stringify({source,address:a,config:settings,certificate})).digest("hex")
