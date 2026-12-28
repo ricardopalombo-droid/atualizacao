@@ -1,6 +1,6 @@
 import { NextResponse, after } from "next/server"
 import { incomingWhatsappMessages, incomingWhatsappStatuses, whatsappConfiguration, whatsappErrorHint } from "./whatsapp"
-import { receiveWhatsappMessage, dispatchWhatsappReplies } from "./whatsapp-repository"
+import { receiveWhatsappMessage, runWhatsappAutomation } from "./whatsapp-repository"
 
 // Persist each incoming message before acknowledging it. The SQL transaction
 // deduplicates by Meta message ID, including partial-batch retries.
@@ -24,7 +24,7 @@ export async function handleWhatsappPayload(raw: string, config: ReturnType<type
   if (!messages.length) return NextResponse.json({ received: true })
   try {
     for (const message of messages) await receiveWhatsappMessage(message)
-    after(async () => { try { await dispatchWhatsappReplies() } catch { console.error("[whatsapp] Resposta pendente.") } })
+    after(async () => { try { await runWhatsappAutomation() } catch { console.error("[whatsapp] Resposta pendente.") } })
     return NextResponse.json({ received: true })
   } catch {
     console.error("[whatsapp] Recebimento temporariamente indisponível.")

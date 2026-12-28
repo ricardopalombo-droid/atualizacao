@@ -2,7 +2,7 @@ import { NextResponse, after } from "next/server"
 import { z } from "zod"
 import { getCurrentSession } from "@/lib/auth-session"
 import { FinanceError } from "@/lib/financeiro/access"
-import { whatsappAction, whatsappStatus, dispatchWhatsappReplies } from "@/lib/financeiro/whatsapp-repository"
+import { whatsappAction, whatsappStatus, runWhatsappAutomation } from "@/lib/financeiro/whatsapp-repository"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -17,7 +17,9 @@ export async function GET(request: Request) {
     const session = await getCurrentSession({ allowFinanceOnly: true })
     if (!session) return json({ error: "Entre na sua conta para continuar." }, 401)
     const workspace = z.string().uuid().parse(new URL(request.url).searchParams.get("empresa"))
-    return json(await whatsappStatus(session, workspace))
+    const status = await whatsappStatus(session, workspace)
+    after(async () => { try { await runWhatsappAutomation() } catch { console.error("[whatsapp-ai] Processamento pendente.") } })
+    return json(status)
   } catch (error) { return failure(error) }
 }
 export async function POST(request: Request) {
@@ -29,7 +31,7 @@ export async function POST(request: Request) {
     if (raw.length > 2000) return json({ error: "Solicitação muito grande." }, 413)
     const body = z.object({ workspaceId: z.string().uuid(), action: z.enum(["issue", "confirm", "revoke", "review"]), id: z.string().uuid().optional() }).refine(v => v.action === "issue" || !!v.id).parse(JSON.parse(raw))
     const result = await whatsappAction(session, body.workspaceId, body.action, body.id)
-    after(async () => { try { await dispatchWhatsappReplies() } catch { console.error("[whatsapp] Envio temporariamente indisponível.") } })
+    after(async () => { try { await runWhatsappAutomation() } catch { console.error("[whatsapp] Envio temporariamente indisponível.") } })
     return json(result)
   } catch (error) { return failure(error) }
 }

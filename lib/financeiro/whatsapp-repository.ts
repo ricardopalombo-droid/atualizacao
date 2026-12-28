@@ -1,4 +1,6 @@
 import "server-only"
+import { initialConversation, noteDataSchema, prepareAiTurn, whatsappAiConfigured, type AiJob } from "./whatsapp-ai"
+import { stateSchema } from "./model"
 import type { AppSession } from "@/lib/auth-session"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
 import { loadWorkspace } from "./repository"
@@ -25,7 +27,7 @@ export async function whatsappStatus(session: AppSession, workspace: string) {
   ])
   for (const result of results) dbFailure(result.error)
   const config = whatsappConfiguration()
-  return { ready: config.ready, mode: config.mode, configured: config.configured, bindings: results[0].data || [], challenge: results[1].data?.[0] || null, requests: results[2].data || [] }
+  return { aiReady: whatsappAiConfigured(), ready: config.ready, mode: config.mode, configured: config.configured, bindings: results[0].data || [], challenge: results[1].data?.[0] || null, requests: results[2].data || [] }
 }
 export async function whatsappAction(session: AppSession, workspace: string, action: string, id?: string) {
   const { db, tenant } = await workspaceScope(session, workspace)
@@ -49,7 +51,7 @@ export async function whatsappAction(session: AppSession, workspace: string, act
 }
 export async function receiveWhatsappMessage(message: WhatsappMessage) {
   const db = getSupabaseServerClient()
-  const result = await db.rpc("finance_wa_receive", { p_message: message.id, p_identity: message.identity, p_phone: message.phone, p_name: message.name, p_text: message.text, p_hash: message.hash, p_document: message.document, p_supported: message.supported })
+  const result = await db.rpc(whatsappAiConfigured() ? "finance_wa_receive_ai" : "finance_wa_receive", { p_message: message.id, p_identity: message.identity, p_phone: message.phone, p_name: message.name, p_text: message.text, p_hash: message.hash, p_document: message.document, p_supported: message.supported })
   dbFailure(result.error)
 }
 export async function dispatchWhatsappReplies() {
@@ -66,4 +68,49 @@ export async function dispatchWhatsappReplies() {
       console.error("[whatsapp] Resposta pendente de nova tentativa.", error instanceof WhatsappSendError ? { code: error.code, hint: error.message } : { code: "unavailable" })
     }
   }))
+}
+
+
+// A request is durably queued before HTTP 200. Reservation tokens prevent stale
+// workers from writing replies or drafts, and each binding is processed in order.
+export async function processWhatsappAiJobs() {
+  if (!whatsappConfiguration().ready || !whatsappAiConfigured()) return
+  const db = getSupabaseServerClient(), started = Date.now()
+  for (let i = 0; i < 2 && Date.now() - started < 22000; i++) {
+    const claimed = await db.rpc("finance_wa_ai_claim")
+    dbFailure(claimed.error)
+    if (!claimed.data) break
+    const job = claimed.data as AiJob
+    try {
+      const { data: workspace, error } = await db.from("finance_workspaces").select("state,tenant_key").eq("id", job.workspaceId).eq("tenant_key", job.tenantKey).maybeSingle()
+      dbFailure(error)
+      if (!workspace) throw new Error("Missing workspace")
+      const saved = job.conversation
+      job.conversation = saved?.status ? { ...saved, data: noteDataSchema.parse(saved.data) } : initialConversation()
+      const state = stateSchema.parse(workspace.state)
+      const result = await prepareAiTurn(job, state.contacts)
+      const finished = await db.rpc("finance_wa_ai_finish", { p_job: job.id, p_lease: job.lease, p_state: result.conversation, p_reply: result.reply, p_draft: result.draft })
+      dbFailure(finished.error)
+    } catch (error) {
+      // A failed model call never clears collected data or leaves the user waiting.
+      // The message remains visible for manual review, and a retry is explicit.
+      const code = error instanceof Error && /^whatsapp_ai_(http_\d{3}|unconfigured|incomplete|refusal)$/.test(error.message) ? error.message : "unavailable"
+      console.error("[whatsapp-ai] Falha temporária na interpretação.", { code })
+      const fallback = job.conversation?.status ? job.conversation : initialConversation()
+      const saved = await db.rpc("finance_wa_ai_finish", { p_job: job.id, p_lease: job.lease, p_state: fallback, p_reply: "Não consegui interpretar sua mensagem agora. Os dados anteriores foram preservados; envie a informação novamente ou confira o pedido no PalSys. Nenhuma nota foi emitida.", p_draft: null })
+      dbFailure(saved.error)
+    }
+  }
+}
+
+export async function runWhatsappAutomation() {
+  await processWhatsappAiJobs()
+  await dispatchWhatsappReplies()
+  if (!whatsappConfiguration().ready || !whatsappAiConfigured() || !process.env.CRON_SECRET) return
+  const pending = await getSupabaseServerClient().rpc("finance_wa_ai_pending")
+  dbFailure(pending.error)
+  if (pending.data) {
+    const response = await fetch("https://www.palsys.com.br/api/maintenance/whatsapp-ai", { method: "POST", headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` }, signal: AbortSignal.timeout(8000), cache: "no-store" })
+    if (!response.ok) console.error("[whatsapp-ai] Continuação pendente.")
+  }
 }

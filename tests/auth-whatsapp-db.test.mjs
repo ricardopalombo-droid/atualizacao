@@ -11,8 +11,9 @@ before(async()=>{
   create table public.subscribers(id uuid primary key default gen_random_uuid(),name text,email text);
   create table public.clients(id uuid primary key default gen_random_uuid(),subscriber_id uuid);
   create table public.app_users(id uuid primary key default gen_random_uuid(),email text,role text,subscriber_id uuid,client_id uuid,is_active boolean default true,password_hash text default '',password_salt text default '');
-  create table public.finance_workspaces(id uuid primary key default gen_random_uuid(),tenant_key text,client_id uuid,document text,name text,state jsonb default '{}');`)
-  for(const name of ['20261224_access_mfa.sql','20261224_financeiro_whatsapp.sql']) await db.exec(await readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'))
+  create table public.finance_workspaces(id uuid primary key default gen_random_uuid(),tenant_key text,client_id uuid,document text,name text,state jsonb default '{}',version bigint default 0,updated_at timestamptz default now());
+  create table public.finance_audit(request_id uuid primary key,workspace_id uuid,actor_id text,action text,previous_version bigint);`)
+  for(const name of ['20261224_access_mfa.sql','20261224_financeiro_whatsapp.sql','20261228_whatsapp_ai.sql']) await db.exec(await readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'))
 })
 after(()=>db.close())
 async function fixture(){
@@ -96,4 +97,39 @@ test('SQL: códigos expirados, excesso de geração e chamadas anônimas são re
   await assert.rejects(rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,hash(randomUUID())]),/15 minutos/)
   await db.exec('set role anon')
   try{await assert.rejects(rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,hash(randomUUID())]),/permission denied/)}finally{await db.exec('reset role')}
+})
+
+
+const receiveAi=(id,identity,text)=>rpc('finance_wa_receive_ai',[id,identity,'5511999991111','Pessoa teste',text,null,null,true])
+async function aiFixture(){const f=await fixture(),identity='bsuid:'+randomUUID(),h=hash(randomUUID()),c=await rpc('finance_wa_issue',[f.workspace,f.tenant,f.user,h]);await receive('code-ai'+f.user,identity,'',h);await rpc('finance_wa_confirm',[f.workspace,f.tenant,f.user,c.id]);return {...f,identity}}
+const conversation=(status='awaiting')=>({status,data:{recipientName:'Cliente Teste',recipientDocument:'11222333000181',recipientEmail:null,recipientAddress:null,description:'Serviço de teste',amountCents:10000,competence:'2026-12-28',dueAt:'2027-01-10'},token:'ABC123',turns:1,question:'Confira'})
+
+test('SQL IA: autenticação, fila por empresa, ordem, lease e confirmação atômica sem duplicar',async()=>{
+ const f=await aiFixture()
+ await receiveAi('ai-unauthorized'+f.user,'bsuid:'+randomUUID(),'Texto privado')
+ assert.equal(Number((await db.query('select count(*) n from finance_wa_ai_jobs')).rows[0].n),0)
+ await receiveAi('ai-1'+f.user,f.identity,'Preciso de uma nota')
+ await receiveAi('ai-1'+f.user,f.identity,'Preciso de uma nota')
+ await receiveAi('ai-2'+f.user,f.identity,'Dados adicionais')
+ const first=await rpc('finance_wa_ai_claim',[]);assert.equal(first.workspaceId,f.workspace);assert.equal(first.tenantKey,f.tenant)
+ assert.equal(await rpc('finance_wa_ai_claim',[]),null)
+ assert.equal(await rpc('finance_wa_ai_finish',[first.id,randomUUID(),conversation(),'Resumo',null]),false)
+ assert.equal(await rpc('finance_wa_ai_finish',[first.id,first.lease,conversation(),'Resumo',null]),true)
+ const second=await rpc('finance_wa_ai_claim',[]);assert.notEqual(first.id,second.id)
+ const draft={id:second.id,source:'whatsapp',conversationId:second.bindingId,createdAt:new Date().toISOString(),senderName:'Teste',...conversation().data,saleId:''}
+ assert.equal(await rpc('finance_wa_ai_finish',[second.id,second.lease,conversation('confirmed'),'Rascunho salvo',draft]),true)
+ assert.equal(await rpc('finance_wa_ai_finish',[second.id,second.lease,conversation('confirmed'),'Rascunho salvo',draft]),false)
+ const w=(await db.query('select state,version from finance_workspaces where id=$1',[f.workspace])).rows[0]
+ assert.equal(w.state.invoiceDrafts.length,1);assert.equal(Number(w.version),1);assert.equal(w.state.bills,undefined)
+ assert.equal(Number((await db.query('select count(*) n from finance_audit where workspace_id=$1',[f.workspace])).rows[0].n),1)
+})
+
+test('SQL IA: revogação durante processamento impede resumo e rascunho; anônimo sem acesso',async()=>{
+ const f=await aiFixture();await receiveAi('ai-revoke'+f.user,f.identity,'Nota de teste')
+ const j=await rpc('finance_wa_ai_claim',[])
+ await rpc('finance_wa_revoke',[f.workspace,f.tenant,f.user,j.bindingId])
+ assert.equal(await rpc('finance_wa_ai_finish',[j.id,j.lease,conversation(),'Dados privados',null]),false)
+ assert.equal((await db.query('select reply from finance_wa_inbound where message_id=$1',['ai-revoke'+f.user])).rows[0].reply,null)
+ await db.exec('set role anon')
+ try {await assert.rejects(rpc('finance_wa_ai_claim',[]),/permission denied/);await assert.rejects(db.query('select * from finance_wa_ai_conversations'),/permission denied/)} finally {await db.exec('reset role')}
 })
