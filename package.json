@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:financeiro": "node --test tests/financeiro.test.mjs tests/financeiro-import.test.mjs tests/financeiro-pdf.test.mjs tests/subscriber-access.test.mjs tests/auth-whatsapp.test.mjs tests/auth-whatsapp-db.test.mjs tests/whatsapp-ai.test.mjs tests/nfse.test.mjs tests/nfse-db.test.mjs tests/nfse-api.test.mjs"
+    "test:financeiro": "node --test tests/financeiro.test.mjs tests/financeiro-import.test.mjs tests/financeiro-pdf.test.mjs tests/subscriber-access.test.mjs tests/auth-whatsapp.test.mjs tests/auth-whatsapp-db.test.mjs tests/whatsapp-ai.test.mjs tests/nfse.test.mjs tests/nfse-db.test.mjs tests/nfse-api.test.mjs tests/reconciliation.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.876.0",
