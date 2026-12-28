@@ -5,6 +5,7 @@ const optional = z.string().trim().max(500).default("")
 const code = (length: number) => z.string().trim().refine(v => !v || new RegExp(`^\\d{${length}}$`).test(v), "Código inválido").default("")
 export const fiscalConfigSchema = z.object({
   environment: z.literal("homologacao").default("homologacao"), municipalCode: code(7), serviceCityCode: code(7),
+  sendMunicipalRegistration: z.boolean().default(true),
   series: z.string().regex(/^(?:[0-9]{1,4}|[0-8][0-9]{4})$/).default("1").transform(v => String(Number(v))),
   nationalServiceCode: code(6), municipalServiceCode: z.string().regex(/^\d{0,3}$/).default(""), nbs: code(9),
   simplesRegime: z.enum(["", "1", "2", "3"]).default(""), specialRegime: z.enum(["", "0", "1", "2", "3", "4", "5", "6", "9"]).default(""),

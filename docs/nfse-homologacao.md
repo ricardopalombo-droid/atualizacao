@@ -37,3 +37,7 @@ Autorização requer XML de retorno em homologação, CNPJ emitente esperado, ch
 - [Manual integrado — assinatura do padrão nacional](https://www.gov.br/nfse/pt-br/biblioteca/manuais-e-tutoriais/manual-integrado-nfse). A assinatura XML usa as opções de interoperabilidade exigidas pelo padrão nacional, implementadas pela biblioteca `xml-crypto`.
 
 Verificação: `npm run test:financeiro` inclui testes de A1 sintético (sem confiança fiscal), cifragem/isolamento, assinatura e XSD, transporte simulado, contador e estados SQL em PGlite. `npm run build` verifica compilação e empacotamento. Não substituem o teste real em produção restrita.
+
+## Rejeição E0120 — inscrição municipal no CNC
+
+A opção **Enviar inscrição municipal do prestador na DPS**, marcada por padrão, controla somente a tag `prest/IM`. Se o ambiente retornar E0120, desmarcar a opção, salvar e preparar nova tentativa antes de confirmar o envio. O CNPJ e a inscrição do cadastro são preservados. Com a opção desmarcada, a ausência de IM não bloqueia a preparação; com ela marcada, uma IM preenchida continua obrigatória. Não é feita nova transmissão automática. A necessidade desse campo depende dos dados complementares registrados no CNC do ambiente/município.

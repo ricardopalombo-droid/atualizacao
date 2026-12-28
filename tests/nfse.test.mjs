@@ -31,6 +31,19 @@ const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.m
 const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
 const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
 const source={kind:"draft",id:"draft-test",recipientName:"Cliente & teste",recipientDocument:recipient,recipientEmail:"",description:"Consultoria <teste> & apoio",amount:550000,competence:"2026-12-29",serviceCode:"",municipalServiceCode:"",nbs:""}
+test("E0120: opção de omitir IM preserva cadastro e gera DPS assinada válida no XSD",async()=>{
+ const s=state(), original=structuredClone(s), c=config(), cert=certs.inspectCertificate(pfx,"test-pass",document)
+ assert.equal(c.sendMunicipalRegistration,true)
+ assert.match(dps.buildDps(s,c,source,address,"1").xml,/<IM>12345<\/IM>/)
+ const without=dps.buildDps(s,{...c,sendMunicipalRegistration:false},source,address,"2")
+ assert.doesNotMatch(without.xml,/<IM[ >]/);assert.match(without.xml,new RegExp(`<CNPJ>${document}</CNPJ>`));assert.deepEqual(s,original)
+ await dps.validateDps(dps.signDps(without.xml,cert.privateKey,cert.certPem))
+ s.company.municipalRegistration=""
+ assert.throws(()=>dps.buildDps(s,c,source,address,"3"),/inscrição municipal/)
+ assert.doesNotThrow(()=>dps.buildDps(s,{...c,sendMunicipalRegistration:false},source,address,"3"))
+ const settings={config:c,company:s.company}
+ assert.notEqual(fiscalFingerprint(source,address,settings,"cert"),fiscalFingerprint(source,address,{...settings,config:{...c,sendMunicipalRegistration:false}},"cert"))
+})
 test("horário da DPS usa Brasília, preserva o instante e trata a virada de dia",async()=>{
  for(const [instant,expected] of [["2026-12-28T23:00:36.999Z","2026-12-28T20:00:36-03:00"],["2026-12-29T01:00:00Z","2026-12-28T22:00:00-03:00"],["2027-01-01T03:00:00Z","2027-01-01T00:00:00-03:00"]]){
   const now=new Date(instant), actual=dpsEmissionTime(now)

@@ -26,7 +26,7 @@ export function sourceFromState(state: FinanceState, kind: "sale" | "draft", id:
 export function fiscalPendencies(state: FinanceState, config: FiscalConfig) {
   const list: string[] = []
   if (!validNumericCnpj(state.company.document)) list.push("CNPJ válido do emitente")
-  if (!state.company.municipalRegistration) list.push("inscrição municipal no cadastro da empresa")
+  if (config.sendMunicipalRegistration && !state.company.municipalRegistration) list.push("inscrição municipal no cadastro da empresa")
   if (!config.municipalCode) list.push("código IBGE do emitente")
   if (!config.serviceCityCode) list.push("código IBGE da prestação")
   if (!config.specialRegime) list.push("regime especial de tributação")
@@ -60,7 +60,7 @@ export function buildDps(state: FinanceState, inputConfig: FiscalConfig, source:
   if (config.totalTaxMode === "simples" && !config.totalTaxRate) throw new NfseError("Informe o percentual total de tributos do Simples.")
   const totTrib = config.totalTaxMode === "simples" ? tag("pTotTribSN", Number(config.totalTaxRate).toFixed(2)) : tag("indTotTrib", "0")
   const rtc = config.ibsCbsEnabled ? `<IBSCBS>${tag("indFinal", config.personalUse)}${tag("cIndOp", config.operationIndicator)}<valores><trib>${tag("CST", config.ibsCbsCst)}${tag("cClassTrib", config.ibsCbsClass)}</trib></valores></IBSCBS>` : ""
-  const xml = `<?xml version="1.0" encoding="UTF-8"?><DPS xmlns="${NFSE_NAMESPACE}" versao="1.02"><infDPS Id="${id}">${tag("tpAmb", "2")}${tag("dhEmi", dpsEmissionTime(now))}${tag("verAplic", "PalSys_1.0")}${tag("serie", config.series)}${tag("nDPS", number)}${tag("dCompet", source.competence)}${tag("tpEmit", "1")}${tag("finNFSe", "0")}${tag("cLocEmi", config.municipalCode)}<prest>${tag("CNPJ", document)}${tag("IM", state.company.municipalRegistration)}<regTrib>${reg}</regTrib></prest><toma>${tomador}</toma>${tag("indDest", "0")}<serv><locPrest>${tag("cLocPrestacao", config.serviceCityCode)}</locPrest><cServ>${tag("cTribNac", nationalCode)}${municipalCode ? tag("cTribMun", municipalCode) : ""}${nbs ? tag("cNBS", nbs) : ""}${tag("xDescServ", source.description)}</cServ></serv><valores><vServPrest>${tag("vServ", (source.amount / 100).toFixed(2))}</vServPrest><trib><tribMun>${tribMun}</tribMun><totTrib>${totTrib}</totTrib></trib></valores>${rtc}</infDPS></DPS>`
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><DPS xmlns="${NFSE_NAMESPACE}" versao="1.02"><infDPS Id="${id}">${tag("tpAmb", "2")}${tag("dhEmi", dpsEmissionTime(now))}${tag("verAplic", "PalSys_1.0")}${tag("serie", config.series)}${tag("nDPS", number)}${tag("dCompet", source.competence)}${tag("tpEmit", "1")}${tag("finNFSe", "0")}${tag("cLocEmi", config.municipalCode)}<prest>${tag("CNPJ", document)}${config.sendMunicipalRegistration ? tag("IM", state.company.municipalRegistration) : ""}<regTrib>${reg}</regTrib></prest><toma>${tomador}</toma>${tag("indDest", "0")}<serv><locPrest>${tag("cLocPrestacao", config.serviceCityCode)}</locPrest><cServ>${tag("cTribNac", nationalCode)}${municipalCode ? tag("cTribMun", municipalCode) : ""}${nbs ? tag("cNBS", nbs) : ""}${tag("xDescServ", source.description)}</cServ></serv><valores><vServPrest>${tag("vServ", (source.amount / 100).toFixed(2))}</vServPrest><trib><tribMun>${tribMun}</tribMun><totTrib>${totTrib}</totTrib></trib></valores>${rtc}</infDPS></DPS>`
   return { id, xml }
 }
 export function signDps(xml: string, privateKey: string, certPem: string) {
