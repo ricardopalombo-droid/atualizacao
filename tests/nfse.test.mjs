@@ -1,0 +1,77 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { registerHooks } from "node:module"
+import { existsSync } from "node:fs"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { resolve, dirname } from "node:path"
+import { gzipSync, gunzipSync } from "node:zlib"
+import forge from "node-forge"
+import { SignedXml } from "xml-crypto"
+import { DOMParser } from "@xmldom/xmldom"
+registerHooks({ resolve(s,c,next) { const local=s.startsWith(".")&&c.parentURL?.startsWith("file:")?resolve(dirname(fileURLToPath(c.parentURL)),s):null; return next(local&&existsSync(local+".ts")?pathToFileURL(local+".ts").href:s,c) } })
+const certs=await import("../lib/financeiro/nfse/certificate.ts"), dps=await import("../lib/financeiro/nfse/dps.ts"), types=await import("../lib/financeiro/nfse/types.ts"), transport=await import("../lib/financeiro/nfse/transport.ts"), model=await import("../lib/financeiro/model.ts")
+const document="11222333000181", recipient="52998224725"
+function fixtureCertificate({expired=false,doc=document,issuer="ICP-Brasil"}={}) {
+ const keys=forge.pki.rsa.generateKeyPair(2048), cert=forge.pki.createCertificate(), a=forge.asn1
+ cert.publicKey=keys.publicKey;cert.serialNumber="01";cert.validity.notBefore=new Date(Date.now()-86400000*2);cert.validity.notAfter=new Date(Date.now()+(expired?-86400000:86400000*30))
+ cert.setSubject([{name:"commonName",value:"TEST ONLY - NOT TRUSTED"}]);cert.setIssuer([{name:"organizationName",value:issuer}])
+ const oid=a.create(a.Class.UNIVERSAL,a.Type.OID,false,a.oidToDer("2.16.76.1.3.3").getBytes())
+ const val=a.create(a.Class.CONTEXT_SPECIFIC,0,true,[a.create(a.Class.UNIVERSAL,a.Type.UTF8,false,doc)])
+ const san=a.create(a.Class.UNIVERSAL,a.Type.SEQUENCE,true,[a.create(a.Class.CONTEXT_SPECIFIC,0,true,[oid,val])])
+ cert.setExtensions([{id:"2.5.29.17",value:a.toDer(san).getBytes()}]);cert.sign(keys.privateKey,forge.md.sha256.create())
+ const p12=forge.pkcs12.toPkcs12Asn1(keys.privateKey,[cert],"test-pass",{algorithm:"3des"})
+ return Buffer.from(a.toDer(p12).getBytes(),"binary")
+}
+const pfx=fixtureCertificate()
+const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.municipalRegistration="12345";return s}
+const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
+const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
+const source={kind:"draft",id:"draft-test",recipientName:"Cliente & teste",recipientDocument:recipient,recipientEmail:"",description:"Consultoria <teste> & apoio",amount:550000,competence:"2026-12-29",serviceCode:"",municipalServiceCode:"",nbs:""}
+test("A1: senha, CNPJ, validade e titular são conferidos sem confiar em certificado sintético",()=>{
+ const c=certs.inspectCertificate(pfx,"test-pass",document);assert.equal(c.metadata.document,document);assert.match(c.metadata.name,/TEST ONLY/)
+ assert.throws(()=>certs.inspectCertificate(pfx,"wrong",document),/senha/)
+ assert.throws(()=>certs.inspectCertificate(pfx,"test-pass","33000167000101"),/CNPJ/)
+ assert.throws(()=>certs.inspectCertificate(fixtureCertificate({expired:true}),"test-pass",document),/vencido/)
+ assert.throws(()=>certs.inspectCertificate(fixtureCertificate({issuer:"UNTRUSTED"}),"test-pass",document),/ICP-Brasil/)
+ assert.throws(()=>certs.inspectCertificate(Buffer.alloc(256001),"",document),/256 KB/)
+})
+test("A1: armazenamento cifrado vincula empresa/assinante e rejeita alteração",()=>{
+ process.env.FINANCE_CERTIFICATE_KEY="test-root-key-32-characters-long-only-for-tests"
+ const value={pfx:pfx.toString("base64"),password:"test-pass"}, encrypted=certs.sealCertificate(value,"workspace","tenant")
+ assert.equal(encrypted.includes("test-pass"),false);assert.deepEqual(certs.openCertificate(encrypted,"workspace","tenant"),value)
+ assert.throws(()=>certs.openCertificate(encrypted,"other","tenant"),/abrir/)
+ assert.throws(()=>certs.openCertificate(encrypted,"workspace","other"),/abrir/)
+ const parts=encrypted.split(".");parts[2]=Buffer.alloc(16).toString("base64url");assert.throws(()=>certs.openCertificate(parts.join("."),"workspace","tenant"),/abrir/)
+})
+test("DPS 1.02 assinada passa no XSD oficial e a assinatura verifica o conteúdo",async()=>{
+ const built=dps.buildDps(state(),config(),source,address,"1"), cert=certs.inspectCertificate(pfx,"test-pass",document), xml=dps.signDps(built.xml,cert.privateKey,cert.certPem)
+ assert.equal(built.id.length,45);assert.match(xml,/<tpAmb>2<\/tpAmb>/);assert.match(xml,/Consultoria &lt;teste&gt; &amp; apoio/)
+ await dps.validateDps(xml)
+ const node=new DOMParser().parseFromString(xml,"text/xml").getElementsByTagName("Signature")[0]
+ const verifier=new SignedXml({publicCert:cert.certPem,getCertFromKeyInfo:()=>null});verifier.loadSignature(node);assert.equal(verifier.checkSignature(xml),true)
+ const tampered=xml.replace("5500.00","5501.00"), second=new SignedXml({publicCert:cert.certPem,getCertFromKeyInfo:()=>null});second.loadSignature(node);assert.equal(second.checkSignature(tampered),false)
+ await assert.rejects(dps.validateDps(xml.replace("<tpAmb>2</tpAmb>","<tpAmb>9</tpAmb>")),/esquema oficial/)
+})
+test("DPS bloqueia produção, outros regimes e IBS/CBS incompleto; valores são centavos",async()=>{
+ assert.throws(()=>types.fiscalConfigSchema.parse({...config(),environment:"producao"}))
+ assert.throws(()=>dps.buildDps({...state(),company:{...state().company,taxRegime:"real"}},config(),source,address,"1"),/regime normal/)
+ assert.throws(()=>dps.buildDps(state(),config(),{...source,competence:"2027-01-01"},address,"1"),/IBS\/CBS/)
+ assert.throws(()=>dps.buildDps(state(),config(),{...source,recipientDocument:"123"},address,"1"),/CPF\/CNPJ/)
+ assert.throws(()=>dps.buildDps(state(),{...config(),issRetention:"3"},source,address,"1"),/intermediário/)
+ const cert=certs.inspectCertificate(pfx,"test-pass",document), built=dps.buildDps(state(),{...config(),ibsCbsEnabled:true,ibsCbsCst:"000",ibsCbsClass:"000001",operationIndicator:"100301"},{...source,competence:"2027-01-01"},address,"2")
+ await dps.validateDps(dps.signDps(built.xml,cert.privateKey,cert.certPem))
+})
+test("transporte: gzip e consulta sem reenvio, sem aceitar produção ou outro emitente",async()=>{
+ const built=dps.buildDps(state(),config(),source,address,"1"), key="1".repeat(50), expected={dpsId:built.id,document}, credentials={pfx,password:"test-pass"}
+ const xml=`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${key}"><nNFSe>1</nNFSe><dhProc>2026-12-29T12:00:00Z</dhProc><emit><CNPJ>${document}</CNPJ><xNome>Emitente teste</xNome></emit><valores><vLiq>5500.00</vLiq></valores>${built.xml.replace(/^<\?xml[^>]*>/,"")}</infNFSe></NFSe>`
+ const data={chaveAcesso:key,nfseXmlGZipB64:gzipSync(xml).toString("base64")};let count=0
+ const sent=await transport.transmitDps(built.xml,credentials,expected,async(route,c,body)=>{count++;assert.equal(route,"/nfse");assert.equal(gunzipSync(Buffer.from(body.dpsXmlGZipB64,"base64")).toString(),built.xml);return {status:201,data}})
+ assert.equal(sent.status,"authorized");assert.equal(count,1)
+ assert.throws(()=>transport.authorizedXml({...data,nfseXmlGZipB64:gzipSync(xml.replace("<tpAmb>2</tpAmb>","<tpAmb>1</tpAmb>")).toString("base64")},expected),/não corresponde/)
+ assert.throws(()=>transport.authorizedXml(data,{...expected,document:"33000167000101"}),/não corresponde/)
+ assert.equal((await transport.transmitDps(built.xml,credentials,expected,async()=>({status:500,data:{}}))).status,"unknown")
+ let calls=[];const found=await transport.consultDps(credentials,expected,async(route,c,body)=>{calls.push(route);assert.equal(body,undefined);return {status:200,data:route.startsWith("/dps/")?{chaveAcesso:key}:data}})
+ assert.equal(found.status,"authorized");assert.deepEqual(calls,[`/dps/${built.id}`,`/nfse/${key}`])
+ await assert.rejects(transport.consultDps(credentials,expected,async()=>({status:404,data:{}})),/Não é feito reenvio/)
+ await assert.rejects(transport.nationalRequest("https://example.invalid",credentials),/inválida/)
+})
