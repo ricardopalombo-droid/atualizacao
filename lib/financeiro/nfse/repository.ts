@@ -66,7 +66,8 @@ export async function prepareNfse(session: AppSession, workspaceId: string, kind
     if (dps.id !== attempt.dps_id) throw new NfseError("A numeração mudou. Atualize a configuração antes de continuar.", 409)
     const xml = signDps(dps.xml, inspected.privateKey, inspected.certPem)
     await validateDps(xml)
-    const saved = await db.from("finance_nfse_attempts").update({ request_xml: xml, status: "prepared", updated_at: new Date().toISOString() }).eq("id", attempt.id).eq("workspace_id", workspaceId).eq("tenant_key", tenant).eq("status", "preparing")
+    const providerXml = dps.xml.match(/<prest>([\s\S]*?)<\/prest>/)?.[1] || ""
+    const saved = await db.from("finance_nfse_attempts").update({ request_xml: xml, status: "prepared", summary: { ...attempt.summary, municipalRegistrationSent: providerXml.includes("<IM>") }, updated_at: new Date().toISOString() }).eq("id", attempt.id).eq("workspace_id", workspaceId).eq("tenant_key", tenant).eq("status", "preparing")
     check(saved.error)
   } catch (error) {
     await db.from("finance_nfse_attempts").update({ status: "invalid", errors: [error instanceof NfseError ? error.message : "Falha na preparação ou assinatura da DPS."], updated_at: new Date().toISOString() }).eq("id", attempt.id).eq("workspace_id", workspaceId).eq("tenant_key", tenant).eq("status", "preparing")

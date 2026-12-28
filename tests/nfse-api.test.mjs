@@ -43,3 +43,8 @@ test('API fiscal limita upload e não expõe mensagens internas ou credenciais',
  const status=await route.GET(new Request(url+'?empresa='+workspaceId));assert.equal(status.headers.get('cache-control'),'private, no-store')
  assert.equal((await route.POST(request({workspaceId,action:'settings',config:{},nextNumber:'1',certificate:{base64:'not-a-certificate',password:'test'}}))).status,400)
 })
+test('API fiscal preserva a opção explícita de não enviar IM ao salvar',async()=>{
+ globalThis.nfseApiCalls=[]
+ const response=await route.POST(request({workspaceId,action:'settings',config:{sendMunicipalRegistration:false},nextNumber:'5',removeCertificate:false}))
+ assert.equal(response.status,200);assert.equal(globalThis.nfseApiCalls[0].name,'save');assert.equal(globalThis.nfseApiCalls[0].args[2].sendMunicipalRegistration,false)
+})

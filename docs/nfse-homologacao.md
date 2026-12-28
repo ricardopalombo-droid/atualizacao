@@ -41,3 +41,5 @@ Verificação: `npm run test:financeiro` inclui testes de A1 sintético (sem con
 ## Rejeição E0120 — inscrição municipal no CNC
 
 A opção **Enviar inscrição municipal do prestador na DPS**, marcada por padrão, controla somente a tag `prest/IM`. Se o ambiente retornar E0120, desmarcar a opção, salvar e preparar nova tentativa antes de confirmar o envio. O CNPJ e a inscrição do cadastro são preservados. Com a opção desmarcada, a ausência de IM não bloqueia a preparação; com ela marcada, uma IM preenchida continua obrigatória. Não é feita nova transmissão automática. A necessidade desse campo depende dos dados complementares registrados no CNC do ambiente/município.
+
+Nas rejeições E0120, o botão **Salvar sem IM e preparar nova tentativa** salva a configuração com `sendMunicipalRegistration=false` e somente após sucesso solicita a preparação. Não transmite a DPS; a confirmação de envio continua separada. Novas tentativas mostram **IM na DPS: enviada/omitida**, extraído do XML gerado. Tentativas anteriores sem esse metadado não recebem indicação presumida.

@@ -27,10 +27,33 @@ const pfx=fixtureCertificate()
 const {fiscalFingerprint}=await import("../lib/financeiro/nfse/snapshot.ts")
 const {dpsEmissionTime}=await import("../lib/financeiro/nfse/emission-time.ts")
 const {reserveFreshAttempt}=await import("../lib/financeiro/nfse/retry.ts")
+const {prepareWithoutIm}=await import("../lib/financeiro/nfse/prepare-without-im.ts")
 const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.municipalRegistration="12345";return s}
 const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
 const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
 const source={kind:"draft",id:"draft-test",recipientName:"Cliente & teste",recipientDocument:recipient,recipientEmail:"",description:"Consultoria <teste> & apoio",amount:550000,competence:"2026-12-29",serviceCode:"",municipalServiceCode:"",nbs:""}
+test("correção E0120 salva sem IM antes de preparar, preserva cadastro/certificado e não transmite",async()=>{
+ const c=config(), original=structuredClone(c), preparation={kind:"draft",sourceId:"draft-test",address,requestId:"new-request"}, calls=[]
+ let saved
+ const ok=await prepareWithoutIm(c,"5",preparation,async body=>{
+  calls.push(body)
+  if(body.action==="settings")saved=types.fiscalConfigSchema.parse(JSON.parse(JSON.stringify(body.config)))
+  else {
+   assert.equal(saved.sendMunicipalRegistration,false)
+   assert.doesNotMatch(dps.buildDps(state(),saved,source,body.address,"5").xml,/<IM>/)
+  }
+  return true
+ },()=>true)
+ assert.equal(ok,true);assert.deepEqual(c,original);assert.deepEqual(calls.map(c=>c.action),["settings","prepare"])
+ assert.equal(calls[0].removeCertificate,false);assert.equal("certificate" in calls[0],false);assert.equal(calls[1].requestId,"new-request")
+})
+test("correção E0120 não prepara se salvar falhar ou se a empresa deixar a tela",async()=>{
+ for(const [success,active] of [[false,true],[true,false]]){
+  const calls=[]
+  assert.equal(await prepareWithoutIm(config(),"5",{kind:"draft",sourceId:"draft-test",address,requestId:"new-request"},async body=>{calls.push(body.action);return success},()=>active),false)
+  assert.deepEqual(calls,["settings"])
+ }
+})
 test("E0120: opção de omitir IM preserva cadastro e gera DPS assinada válida no XSD",async()=>{
  const s=state(), original=structuredClone(s), c=config(), cert=certs.inspectCertificate(pfx,"test-pass",document)
  assert.equal(c.sendMunicipalRegistration,true)
