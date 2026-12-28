@@ -14,18 +14,27 @@ export function validMetaSignature(raw: string, signature: string | null, secret
   const expected = createHmac("sha256", secret).update(raw).digest()
   return timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))
 }
+export function validDatafySignature(raw: string, signature: string | null, timestamp: string | null, secret: string, now = Date.now()) {
+  if (!timestamp || !/^\d{10,11}$/.test(timestamp) || Math.abs(Math.floor(now / 1000) - Number(timestamp)) > 300) return false
+  return validMetaSignature(`${timestamp}.${raw}`, signature, secret)
+}
 export function whatsappConfiguration() {
-  const phoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim()
-  const accessToken = String(process.env.WHATSAPP_ACCESS_TOKEN || "").trim()
+  const provider = process.env.WHATSAPP_PROVIDER || "meta"
+  const datafy = provider === "datafy"
+  const phoneId = String((datafy ? process.env.DATAFY_PHONE_NUMBER_ID : process.env.WHATSAPP_PHONE_NUMBER_ID) || "").trim()
+  const accessToken = String((datafy ? process.env.DATAFY_ACCESS_TOKEN : process.env.WHATSAPP_ACCESS_TOKEN) || "").trim()
+  const webhookSecret = String(process.env.DATAFY_WEBHOOK_SECRET || "").trim()
+  const wabaId = String(process.env.DATAFY_WABA_ID || "").trim()
   const appSecret = String(process.env.WHATSAPP_APP_SECRET || "").trim()
   const verifyToken = String(process.env.WHATSAPP_VERIFY_TOKEN || "").trim()
   const version = String(process.env.WHATSAPP_GRAPH_VERSION || "").trim()
   const mode = process.env.WHATSAPP_MODE === "test" ? "test" : "production"
   const enabled = process.env.WHATSAPP_ENABLED === "true"
   const phone = mode === "test" ? phoneDigits(process.env.WHATSAPP_TEST_PHONE_NUMBER || "") : CENTRAL_WHATSAPP
-  const configured = /^\d+$/.test(phoneId) && /^\d{8,15}$/.test(phone) && !!accessToken && !!appSecret && !!verifyToken && /^v\d+\.\d+$/.test(version)
+  const transportConfigured = datafy ? !!webhookSecret && /^\d+$/.test(wabaId) : provider === "meta" && !!appSecret && !!verifyToken && /^v\d+\.\d+$/.test(version)
+  const configured = /^\d+$/.test(phoneId) && /^\d{8,15}$/.test(phone) && !!accessToken && transportConfigured
   const ready = configured && enabled && mode === "production"
-  return { phoneId, accessToken, appSecret, verifyToken, version, mode, phone, enabled, configured, ready }
+  return { provider, phoneId, accessToken, appSecret, verifyToken, webhookSecret, wabaId, version, mode, phone, enabled, configured, ready }
 }
 
 const contact = z.object({ wa_id: z.string().max(40).optional(), user_id: z.string().max(128).optional(), profile: z.object({ name: z.string().max(200) }).optional() })
@@ -79,7 +88,8 @@ export async function sendWhatsappText(identity: string, text: string, fetcher: 
   if (!config.ready) throw new Error("WhatsApp ainda não configurado")
   const recipient = identity.startsWith("bsuid:") ? { recipient: identity.slice(6) } : { to: identity.slice(6) }
   if (!/^(bsuid:.{1,128}|phone:\d{8,15})$/.test(identity)) throw new Error("Destinatário inválido")
-  const response = await fetcher(`https://graph.facebook.com/${config.version}/${config.phoneId}/messages`, {
+  const endpoint = config.provider === "datafy" ? `https://cloud.datafyapi.com.br/v1/${config.phoneId}/messages` : `https://graph.facebook.com/${config.version}/${config.phoneId}/messages`
+  const response = await fetcher(endpoint, {
     method: "POST", headers: { Authorization: `Bearer ${config.accessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", ...recipient, type: "text", text: { body: text.slice(0, 4000), preview_url: false } }),
     signal: AbortSignal.timeout(8000), cache: "no-store",

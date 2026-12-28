@@ -21,6 +21,7 @@ const {hashPassword}=await import("../lib/auth-crypto.ts")
 const {POST:login}=await import("../app/api/auth/login/route.ts")
 const {POST:finish}=await import("../app/api/auth/mfa/route.ts")
 const {GET:verifyWebhook,POST:postWebhook}=await import("../app/api/whatsapp/webhook/route.ts")
+const {GET:datafyHealth,POST:datafyWebhook}=await import("../app/api/whatsapp/datafy/route.ts")
 process.env.APP_SESSION_SECRET="local-test-key-not-used-in-production"
 
 function db(users=[],devices=[],rpc=async()=>({data:null,error:null})) {
@@ -189,4 +190,67 @@ test("confiança de 30 dias só nasce após código válido; recuperação apare
   assert.equal(device.maxAge,2592000);assert.equal(finishArgs.p_device_hash,mfa.authTokenHash(device.value))
   assert.deepEqual(finishArgs.p_recovery_codes,result.recoveryCodes.map(mfa.recoveryHash))
   assert.equal(response.cookies.get("palsys_mfa").value,"")
+})
+
+
+async function datafyEnvironment(overrides, run) {
+  const values={WHATSAPP_PROVIDER:"datafy",DATAFY_PHONE_NUMBER_ID:"123",DATAFY_WABA_ID:"456",DATAFY_ACCESS_TOKEN:"datafy-token-test",DATAFY_WEBHOOK_SECRET:"whsec_test",...overrides}
+  const previous=Object.fromEntries(Object.keys(values).map(key=>[key,process.env[key]]))
+  Object.assign(process.env,values)
+  try { return await whatsappEnvironment({WHATSAPP_ENABLED:"true"},run) } finally { for(const [key,value] of Object.entries(previous)) { if(value===undefined) delete process.env[key]; else process.env[key]=value } }
+}
+const datafyRequest=(raw,timestamp=String(Math.floor(Date.now()/1000)),secret="whsec_test")=>new Request("https://www.palsys.com.br/api/whatsapp/datafy",{method:"POST",headers:{"x-datafy-timestamp":timestamp,"x-datafy-signature-256":"sha256="+createHmac("sha256",secret).update(`${timestamp}.${raw}`).digest("hex")},body:raw})
+const datafyBody=(changes=[])=>JSON.stringify({object:"whatsapp_business_account",entry:[{id:"456",changes}]})
+
+test("Datafy valida timestamp assinado, corpo original e expiração de cinco minutos",()=>{
+  const now=1900000000000,ts=String(now/1000),raw=datafyBody(),sig="sha256="+createHmac("sha256","secret").update(`${ts}.${raw}`).digest("hex")
+  assert.equal(wa.validDatafySignature(raw,sig,ts,"secret",now),true)
+  for(const bad of [null,"","NaN","1e9",ts+"junk"]) assert.equal(wa.validDatafySignature(raw,sig,bad,"secret",now),false)
+  assert.equal(wa.validDatafySignature(raw,sig,ts,"secret",now+301000),false)
+  assert.equal(wa.validDatafySignature(raw,sig,ts,"secret",now-301000),false)
+  assert.equal(wa.validDatafySignature(raw+" ",sig,ts,"secret",now),false)
+  assert.equal(wa.validDatafySignature(raw,sig,ts,"other",now),false)
+})
+
+test("Datafy usa apenas token e endpoint do provedor; configuração inválida falha fechada",async()=>{
+  await datafyEnvironment({},async()=>{
+    assert.equal(wa.whatsappConfiguration().ready,true)
+    let target,auth,body
+    await wa.sendWhatsappText("phone:5512997952482","Teste",async(url,options)=>{target=url;auth=options.headers.Authorization;body=JSON.parse(options.body);return Response.json({messages:[{id:"wamid.datafy"}]})})
+    assert.equal(target,"https://cloud.datafyapi.com.br/v1/123/messages")
+    assert.equal(auth,"Bearer datafy-token-test"); assert.equal(body.to,"5512997952482")
+    process.env.DATAFY_WEBHOOK_SECRET="";assert.equal(wa.whatsappConfiguration().configured,false)
+    process.env.WHATSAPP_PROVIDER="outro";assert.equal(wa.whatsappConfiguration().configured,false)
+  })
+})
+
+test("webhook Datafy exige assinatura própria e WABA; Meta não aceita esse transporte",async()=>{
+  await datafyEnvironment({},async()=>{
+    const raw=datafyBody()
+    assert.equal((await datafyHealth()).status,200)
+    assert.equal((await datafyWebhook(datafyRequest(raw))).status,200)
+    assert.equal((await datafyWebhook(datafyRequest(raw,undefined,"other"))).status,403)
+    assert.equal((await datafyWebhook(datafyRequest(raw,String(Math.floor(Date.now()/1000)-301)))).status,403)
+    assert.equal((await datafyWebhook(signedWhatsappRequest(raw))).status,403)
+    assert.equal((await datafyWebhook(datafyRequest(raw.replace('"456"','"999"')))).status,400)
+    assert.equal((await datafyWebhook(datafyRequest("not-json"))).status,400)
+    assert.equal((await datafyWebhook(new Request("https://www.palsys.com.br/api/whatsapp/datafy",{method:"POST",headers:{"content-length":"1000001"},body:"{}"}))).status,413)
+    assert.equal((await postWebhook(signedWhatsappRequest(raw))).status,503)
+  })
+  await whatsappEnvironment({},async()=>{assert.equal((await datafyHealth()).status,503);assert.equal((await datafyWebhook(datafyRequest(datafyBody()))).status,503)})
+})
+
+test("Datafy ignora ecos do celular e outros números; pausa impede gravar mensagens",async()=>{
+  await datafyEnvironment({},async()=>{
+    const previousDb=globalThis.__authDb
+    globalThis.__authDb={rpc(){throw new Error("Evento ignorado não acessa banco")}}
+    const value={metadata:{phone_number_id:"123",display_phone_number:wa.CENTRAL_WHATSAPP},messages:[{id:"echo",from:"5512999999999",type:"text",text:{body:"Texto privado"}}]}
+    try {
+      assert.equal((await datafyWebhook(datafyRequest(datafyBody([{field:"smb_message_echoes",value}])))).status,200)
+      value.metadata.phone_number_id="999"
+      assert.equal((await datafyWebhook(datafyRequest(datafyBody([{field:"messages",value}])))).status,200)
+      value.metadata.phone_number_id="123";process.env.WHATSAPP_ENABLED="false"
+      assert.equal((await datafyWebhook(datafyRequest(datafyBody([{field:"messages",value}])))).status,503)
+    } finally {globalThis.__authDb=previousDb}
+  })
 })
