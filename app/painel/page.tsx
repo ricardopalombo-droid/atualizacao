@@ -39,7 +39,7 @@ export default async function PainelPage() {
       : "Mantenha os dados e o código Contmatic da sua empresa."
 
   const records =
-    session.role === "palsys_admin"
+    session.role === "palsys_admin" || !session.modules?.cadastros
       ? []
       : await listEmployeeRecords(20, {
           subscriberId: session.subscriberId,
@@ -107,7 +107,8 @@ export default async function PainelPage() {
             },
           ]
 
-  if (session.role !== "palsys_admin") funcoes.unshift({
+  if (session.role !== "palsys_admin" && !session.modules?.cadastros) funcoes.splice(0)
+  if (session.modules?.financeiro) funcoes.unshift({
     titulo: "PalSys Financeiro",
     descricao: "Organize contas a pagar e receber, vendas e a preparação das notas de serviço.",
     href: "/financeiro",
@@ -131,7 +132,7 @@ export default async function PainelPage() {
           : subscriberType === "business_group"
             ? "Operação das empresas do grupo"
             : "Operação da empresa"
-        : "Operação de cadastros da empresa"
+        : "Painel da empresa"
 
   const descriptionByRole =
     session.role === "palsys_admin"
@@ -142,7 +143,7 @@ export default async function PainelPage() {
           : subscriberType === "business_group"
             ? "Este acesso administra as empresas do grupo, as bases compartilhadas e seus cadastros."
             : "Este acesso administra a empresa, as bases compartilhadas e seus cadastros."
-        : "Este acesso consulta os funcionários e os documentos enviados ao escritório."
+        : "Este acesso apresenta os módulos habilitados para sua empresa."
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -172,6 +173,7 @@ export default async function PainelPage() {
       </header>
 
       <section className="mx-auto max-w-6xl px-6 py-10">
+        {funcoes.length === 0 && <p className="rounded-2xl border border-slate-200 bg-white p-6 text-slate-600">Nenhum módulo está habilitado para sua assinatura. Entre em contato com a PalSys.</p>}
         <div className={`grid gap-6 ${funcoes.length === 1 ? "md:grid-cols-1 xl:grid-cols-1" : "md:grid-cols-2 xl:grid-cols-3"}`}>
           {funcoes.map((funcao) => {
             const Icone = funcao.icone
@@ -269,7 +271,7 @@ export default async function PainelPage() {
           </section>
         ) : null}
 
-        {session.role !== "palsys_admin" ? (
+        {session.role !== "palsys_admin" && session.modules?.cadastros ? (
           <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
               <div>

@@ -27,7 +27,7 @@ function failure(error: unknown) {
 }
 export async function GET(request: Request) {
   try {
-    const session = await getCurrentSession({ allowFinanceOnly: true })
+    const session = await getCurrentSession({ allowFinanceOnly: true, requiredModule: "financeiro" })
     if (!session) return json({ error: "Entre novamente para acessar a configuração fiscal." }, 401)
     const params = new URL(request.url).searchParams, workspace = z.string().uuid().parse(params.get("empresa"))
     if (!params.has("xml")) return json(await nfseStatus(session, workspace, fiscalEnvironmentSchema.parse(params.get("environment") || "homologacao")))
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
   try {
     if (request.headers.get("origin") !== new URL(request.url).origin) return json({ error: "Origem inválida." }, 403)
     if (!request.headers.get("content-type")?.includes("application/json")) return json({ error: "Formato inválido." }, 415)
-    const session = await getCurrentSession({ allowFinanceOnly: true })
+    const session = await getCurrentSession({ allowFinanceOnly: true, requiredModule: "financeiro" })
     if (!session) return json({ error: "Sua sessão expirou. Entre novamente." }, 401)
     if (Number(request.headers.get("content-length")) > 400000) return json({ error: "Arquivo muito grande." }, 413)
     const reader = request.body?.getReader(); if (!reader) return json({ error: "Solicitação vazia." }, 400)

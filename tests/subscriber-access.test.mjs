@@ -18,6 +18,7 @@ registerHooks({ resolve(specifier, context, next) {
 } })
 const { createSubscriberRecord, resendSubscriberInvite, updateSubscriberRecord } = await import("../lib/subscriber-repository.ts")
 const { listWorkspaces, loadWorkspace, createWorkspace, executeCommand } = await import("../lib/financeiro/repository.ts")
+const { getEmployeeRecordByInviteToken } = await import("../lib/cadastro-repository.ts")
 const { financeTenantKey } = await import("../lib/financeiro/access.ts")
 const { emptyState } = await import("../lib/financeiro/model.ts")
 const { POST: setupPassword } = await import("../app/api/auth/setup-password/route.ts")
@@ -25,7 +26,7 @@ const { sendSubscriberInvite } = await import("../lib/email-subscriber.ts")
 const { default: nodemailer } = await import("nodemailer")
 
 function database() {
-  const rows = { subscribers: [], app_users: [], clients: [], finance_workspaces: [] }
+  const rows = { subscribers: [], app_users: [], clients: [], finance_workspaces: [], employees: [], dependents: [] }
   let failTable = ""
   const db = { rows, failInsert(table) { failTable = table }, from(table) {
     const filters = []; let action = "select", values, head = false, count = false
@@ -47,8 +48,8 @@ function database() {
   } }
   return db
 }
-const payload = { name: "Escritório teste", email: "comercial@example.com", subscriberType: "accounting_office", maxClients: 10, maxEmployees: 100, adminName: "Responsável", accessEmail: "RESPONSAVEL@example.com" }
-const session = (role, subscriberId = null, clientId = null) => ({ userId: "test", role, subscriberId, clientId, email: "test@example.com", displayName: "Teste" })
+const payload = { moduleFinanceiro: true, moduleCadastros: false, name: "Escritório teste", email: "comercial@example.com", subscriberType: "accounting_office", maxClients: 10, maxEmployees: 100, adminName: "Responsável", accessEmail: "RESPONSAVEL@example.com" }
+const session = (role, subscriberId = null, clientId = null) => ({ userId: "test", role, subscriberId, clientId, email: "test@example.com", displayName: "Teste", modules: { financeiro: true, cadastros: false } })
 
 test("cadastro cria login isolado e envia convite sem revelar senha ou token à PalSys", async () => {
   const db = database(), sent = []
@@ -135,4 +136,29 @@ test("convite usa SMTP configurado e envia login e link, sem senha em texto", as
   assert.match(sent.text, /Login: cliente@example.com/)
   assert.match(sent.html, /&lt;b&gt;Cliente&lt;\/b&gt;/)
   assert.ok(!sent.text.includes("test-unused-secret"))
+})
+
+ test("módulos são independentes; revogar preserva dados e não remove exigência de MFA", async () => {
+   const db=database(); globalThis.__subscriberTestDb=db
+   const record=await createSubscriberRecord({...payload,moduleFinanceiro:true,moduleCadastros:true},{db,sendInvite:async()=>{}})
+   assert.equal(record.module_financeiro,true); assert.equal(record.module_cadastros,true)
+   await updateSubscriberRecord(record.id,{...payload,moduleFinanceiro:false,moduleCadastros:true})
+   assert.equal(db.rows.subscribers[0].module_financeiro,false)
+   assert.equal(db.rows.subscribers[0].module_cadastros,true)
+   assert.equal(db.rows.app_users[0].finance_only,true)
+   assert.throws(()=>financeTenantKey({...session("subscriber_admin",record.id),modules:{financeiro:false,cadastros:true}}),e=>e.status===403)
+   assert.throws(()=>financeTenantKey({...session("client_user",record.id,"client"),modules:undefined}),e=>e.status===403)
+   await updateSubscriberRecord(record.id,{...payload,moduleFinanceiro:false,moduleCadastros:false})
+   assert.equal(db.rows.subscribers.length,1); assert.equal(db.rows.app_users.length,1)
+ })
+
+test("convite público de funcionário também bloqueia após desabilitar o módulo",async()=>{
+ const db=database();globalThis.__subscriberTestDb=db
+ const token="public-invite-token-for-test-only", subscriber=randomUUID(),employee=randomUUID()
+ db.rows.subscribers.push({id:subscriber,module_cadastros:true,module_financeiro:false})
+ db.rows.employees.push({id:employee,subscriber_id:subscriber,client_id:randomUUID(),workflow_status:"convite_enviado",full_payload:{},invite_token_hash:createHash("sha256").update(token).digest("hex"),invite_token_expires_at:new Date(Date.now()+100000).toISOString()})
+ assert.equal((await getEmployeeRecordByInviteToken(token)).id,employee)
+ db.rows.subscribers[0].module_cadastros=false
+ assert.equal(await getEmployeeRecordByInviteToken(token),null)
+ assert.equal(db.rows.employees.length,1)
 })

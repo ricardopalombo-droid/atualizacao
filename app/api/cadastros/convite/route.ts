@@ -10,7 +10,7 @@ const invitePayloadSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })

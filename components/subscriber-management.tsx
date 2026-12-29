@@ -16,7 +16,8 @@ type SubscriberRecord = {
   access_email: string | null
   updated_at: string
   access_status?: "pending" | "active"
-  finance_only?: boolean
+  module_financeiro: boolean
+  module_cadastros: boolean
   emailSent?: boolean
   message?: string
 }
@@ -30,7 +31,8 @@ type FormState = {
   maxEmployees: string
   adminName: string
   accessEmail: string
-  financeOnly: boolean
+  moduleFinanceiro: boolean
+  moduleCadastros: boolean
 }
 
 const initialForm: FormState = {
@@ -42,7 +44,8 @@ const initialForm: FormState = {
   maxEmployees: "1000",
   adminName: "",
   accessEmail: "",
-  financeOnly: true,
+  moduleFinanceiro: false,
+  moduleCadastros: false,
 }
 
 export function SubscriberManagement() {
@@ -103,7 +106,8 @@ export function SubscriberManagement() {
       maxEmployees: String(record.max_employees),
       adminName: record.admin_name ?? "",
       accessEmail: record.access_email ?? "",
-      financeOnly: record.finance_only ?? false,
+      moduleFinanceiro: record.module_financeiro,
+      moduleCadastros: record.module_cadastros,
     })
     setStatusMessage(`Editando o assinante ${record.name}.`)
   }
@@ -188,7 +192,8 @@ export function SubscriberManagement() {
           maxEmployees: Number(form.maxEmployees),
           adminName: form.adminName,
           accessEmail: form.accessEmail,
-          financeOnly: form.financeOnly,
+          moduleFinanceiro: form.moduleFinanceiro,
+          moduleCadastros: form.moduleCadastros,
         }),
       })
 
@@ -257,7 +262,12 @@ export function SubscriberManagement() {
             <Field label="Limite de funcionários" type="number" value={form.maxEmployees} onChange={(value) => updateField("maxEmployees", value)} placeholder="1000" />
             <Field label="Responsável pelo assinante" value={form.adminName} onChange={(value) => updateField("adminName", value)} placeholder="Ex.: Maria Oliveira" />
             <Field label="E-mail de acesso do assinante" type="email" value={form.accessEmail} onChange={(value) => updateField("accessEmail", value)} placeholder="admin@escritorio.com.br" disabled={Boolean(form.id)} />
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.financeOnly} onChange={e => updateField("financeOnly", e.target.checked)} />Acesso somente ao Financeiro (com autenticador obrigatório)</label>
+            <fieldset className="space-y-3 rounded-2xl border border-slate-200 p-4">
+              <legend className="px-2 font-semibold text-slate-900">Módulos contratados</legend>
+              <label className="flex items-center gap-3"><input type="checkbox" checked={form.moduleFinanceiro} onChange={e => updateField("moduleFinanceiro", e.target.checked)} />Financeiro — contas, conciliação e notas de serviço</label>
+              <label className="flex items-center gap-3"><input type="checkbox" checked={form.moduleCadastros} onChange={e => updateField("moduleCadastros", e.target.checked)} />Cadastro de funcionários</label>
+              <p className="text-sm text-slate-500">A seleção vale para o assinante e seus clientes. Você pode liberar os dois módulos. Desmarcar bloqueia o acesso e preserva os dados. O Financeiro exige autenticação em dois fatores.</p>
+            </fieldset>
             <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">O login será o e-mail de acesso. Ao cadastrar, o responsável receberá um link para criar a própria senha, válido por 72 horas.</p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -324,6 +334,7 @@ export function SubscriberManagement() {
                     <tr key={record.id} className="text-sm text-slate-700">
                       <td className="px-4 py-3 font-medium text-slate-900">
                         <div>{record.name}</div>
+                        <div className="mt-2 flex flex-wrap gap-1">{record.module_financeiro && <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">Financeiro</span>}{record.module_cadastros && <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700">Funcionários</span>}{!record.module_financeiro && !record.module_cadastros && <span className="text-xs text-slate-500">Sem módulo liberado</span>}</div>
                         <div className="text-xs text-slate-500">{record.admin_name || "Sem responsável"}</div>
                       </td>
                       <td className="px-4 py-3">{formatSubscriberType(record.subscriber_type)}</td>

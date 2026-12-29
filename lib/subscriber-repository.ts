@@ -15,7 +15,8 @@ export const subscriberPayloadSchema = z.object({
   adminName: z.string().trim().min(2, "Informe o nome do responsável pelo assinante."),
   accessEmail: z.string().trim().toLowerCase().email("Informe um e-mail de acesso válido."),
   temporaryPassword: z.never().optional(),
-  financeOnly: z.boolean().default(true),
+  moduleFinanceiro: z.boolean(),
+  moduleCadastros: z.boolean(),
 })
 
 export type SubscriberPayload = z.infer<typeof subscriberPayloadSchema>
@@ -29,6 +30,8 @@ export type SubscriberRecordListItem = {
   max_employees: number
   admin_name: string | null
   access_email: string | null
+  module_financeiro: boolean
+  module_cadastros: boolean
   finance_only: boolean
   access_status: "pending" | "active"
   updated_at: string
@@ -87,8 +90,10 @@ export async function createSubscriberRecord(payload: SubscriberPayload, depende
       subscriber_type: payload.subscriberType,
       max_clients: payload.subscriberType === "company" ? 1 : payload.maxClients,
       max_employees: payload.maxEmployees,
+      module_financeiro: payload.moduleFinanceiro,
+      module_cadastros: payload.moduleCadastros,
     })
-    .select("id, name, email, subscriber_type, max_clients, max_employees, updated_at")
+    .select("id, name, email, subscriber_type, max_clients, max_employees, module_financeiro, module_cadastros, updated_at")
     .single()
 
   if (subscriberError) {
@@ -105,7 +110,7 @@ export async function createSubscriberRecord(payload: SubscriberPayload, depende
       subscriber_id: subscriber.id,
       client_id: null,
       can_view_personal_data: true,
-      finance_only: payload.financeOnly,
+      finance_only: payload.moduleFinanceiro,
       password_hash: "",
       password_salt: "",
       activation_token_hash: invite.hash,
@@ -136,7 +141,7 @@ export async function createSubscriberRecord(payload: SubscriberPayload, depende
     ...subscriber,
     admin_name: payload.adminName,
     access_email: payload.accessEmail,
-    finance_only: payload.financeOnly,
+    finance_only: payload.moduleFinanceiro,
     access_status: "pending" as const,
     ...delivery,
   }
@@ -179,7 +184,7 @@ export async function updateSubscriberRecord(
 
   const { data: adminUser, error: adminUserError } = await supabase
     .from("app_users")
-    .select("id, email")
+    .select("id, email, finance_only")
     .eq("subscriber_id", id)
     .eq("role", "subscriber_admin")
     .is("client_id", null)
@@ -205,9 +210,11 @@ export async function updateSubscriberRecord(
       subscriber_type: payload.subscriberType,
       max_clients: payload.subscriberType === "company" ? 1 : payload.maxClients,
       max_employees: payload.maxEmployees,
+      module_financeiro: payload.moduleFinanceiro,
+      module_cadastros: payload.moduleCadastros,
     })
     .eq("id", id)
-    .select("id, name, email, subscriber_type, max_clients, max_employees, updated_at")
+    .select("id, name, email, subscriber_type, max_clients, max_employees, module_financeiro, module_cadastros, updated_at")
     .single()
 
   if (subscriberError) {
@@ -217,7 +224,7 @@ export async function updateSubscriberRecord(
   const userUpdates: Record<string, string | boolean> = {
     email: payload.accessEmail,
     full_name: payload.adminName,
-    finance_only: payload.financeOnly,
+    finance_only: Boolean(adminUser.finance_only || payload.moduleFinanceiro),
   }
 
   const { error: userError } = await supabase
@@ -246,7 +253,7 @@ export async function updateSubscriberRecord(
     ...subscriber,
     admin_name: payload.adminName,
     access_email: payload.accessEmail,
-    finance_only: payload.financeOnly,
+    finance_only: payload.moduleFinanceiro,
   }
 }
 
@@ -255,7 +262,7 @@ export async function listSubscriberRecords(limit = 100): Promise<SubscriberReco
 
   const { data, error } = await supabase
     .from("subscribers")
-    .select("id, name, email, subscriber_type, max_clients, max_employees, updated_at")
+    .select("id, name, email, subscriber_type, max_clients, max_employees, module_financeiro, module_cadastros, updated_at")
     .order("updated_at", { ascending: false })
     .limit(limit)
 
@@ -315,7 +322,7 @@ export async function getSubscriberRecord(id: string) {
   const supabase = getSupabaseServerClient()
   const { data, error } = await supabase
     .from("subscribers")
-    .select("id, name, email, subscriber_type, max_clients, max_employees, updated_at")
+    .select("id, name, email, subscriber_type, max_clients, max_employees, module_financeiro, module_cadastros, updated_at")
     .eq("id", id)
     .maybeSingle()
 
@@ -365,6 +372,8 @@ export async function ensureSubscriberAccessForPurchase(input: {
       subscriber_type: "accounting_office",
       max_clients: DEFAULT_PURCHASED_SUBSCRIBER_LIMITS.maxClients,
       max_employees: DEFAULT_PURCHASED_SUBSCRIBER_LIMITS.maxEmployees,
+      module_financeiro: false,
+      module_cadastros: true,
     })
     .select("id")
     .single()

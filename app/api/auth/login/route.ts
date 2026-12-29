@@ -66,6 +66,11 @@ export async function POST(request: Request) {
 
   const cookieOptions = { httpOnly: true, sameSite: "lax" as const, secure: process.env.NODE_ENV === "production", path: "/" }
   let trustedId: string | null = null
+  if (user.subscriber_id && ["subscriber_admin", "client_user"].includes(user.role)) {
+    const license = await supabase.from("subscribers").select("module_financeiro").eq("id", user.subscriber_id).maybeSingle()
+    if (license.error || !license.data) return NextResponse.json({ error: "Não foi possível validar a assinatura." }, { status: 503 })
+    user.finance_only = Boolean(user.finance_only || license.data.module_financeiro)
+  }
   if (user.finance_only) {
     trustedId = await trustedDevice(user, (await cookies()).get(DEVICE_COOKIE)?.value)
     if (!trustedId) {
@@ -78,7 +83,7 @@ export async function POST(request: Request) {
       } catch (e) { return NextResponse.json({ error: e instanceof Error ? e.message : "Não foi possível iniciar a verificação." }, { status: 503 }) }
     }
   }
-  const response = NextResponse.json({ ok: true, redirectTo: user.finance_only ? "/financeiro" : "/painel" }, { headers: { "Cache-Control": "no-store" } })
+  const response = NextResponse.json({ ok: true, redirectTo: "/painel" }, { headers: { "Cache-Control": "no-store" } })
   response.cookies.set(getSessionCookieName(), encodeSession(userSession(user, !!trustedId, trustedId)), { ...cookieOptions, maxAge: 8 * 60 * 60 })
   response.cookies.set(MFA_COOKIE, "", { ...cookieOptions, maxAge: 0 })
   return response

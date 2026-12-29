@@ -24,8 +24,8 @@ const {GET:verifyWebhook,POST:postWebhook}=await import("../app/api/whatsapp/web
 const {GET:datafyHealth,POST:datafyWebhook}=await import("../app/api/whatsapp/datafy/route.ts")
 process.env.APP_SESSION_SECRET="local-test-key-not-used-in-production"
 
-function db(users=[],devices=[],rpc=async()=>({data:null,error:null})) {
-  return {rpc,from(table){let values,action="select", filters=[];const rows=table==="app_users"?users:table==="auth_trusted_devices"?devices:[];const q={select(){return q},eq(k,v){filters.push(r=>r[k]===v);return q},is(k,v){filters.push(r=>r[k]===v);return q},gt(k,v){filters.push(r=>r[k]>v);return q},lt(k,v){filters.push(r=>r[k]<v);return q},order(){return q},update(v){values=v;action="update";return q},maybeSingle(){return run(true)},single(){return run(true)},then(a,b){return run(false).then(a,b)}};async function run(single){const found=rows.filter(r=>filters.every(f=>f(r)));if(action==="update")found.forEach(r=>Object.assign(r,values));return {data:single?found[0]||null:found,error:null}}return q}}
+function db(users=[],devices=[],rpc=async()=>({data:null,error:null}), licenses=users.map(u=>({id:u.subscriber_id,module_financeiro:true,module_cadastros:false}))) {
+  return {rpc,from(table){let values,action="select", filters=[];const rows=table==="app_users"?users:table==="auth_trusted_devices"?devices:table==="subscribers"?licenses:[];const q={select(){return q},eq(k,v){filters.push(r=>r[k]===v);return q},is(k,v){filters.push(r=>r[k]===v);return q},gt(k,v){filters.push(r=>r[k]>v);return q},lt(k,v){filters.push(r=>r[k]<v);return q},order(){return q},update(v){values=v;action="update";return q},maybeSingle(){return run(true)},single(){return run(true)},then(a,b){return run(false).then(a,b)}};async function run(single){const found=rows.filter(r=>filters.every(f=>f(r)));if(action==="update")found.forEach(r=>Object.assign(r,values));return {data:single?found[0]||null:found,error:null}}return q}}
 }
 const password=hashPassword("example-password")
 const user=()=>({id:"11111111-1111-4111-8111-111111111111",email:"test@example.com",full_name:"Teste",role:"subscriber_admin",subscriber_id:"22222222-2222-4222-8222-222222222222",client_id:null,is_active:true,finance_only:true,auth_version:0,totp_enabled_at:null,password_hash:password.hash,password_salt:password.salt})
@@ -169,7 +169,7 @@ test("sessão antiga ou sem segundo fator não acessa Financeiro; sessão financ
   globalThis.__authCookies={palsys_session:sessions.encodeSession(session)}
   assert.equal(await sessions.getCurrentSession({allowFinanceOnly:true}),null)
   globalThis.__authCookies.palsys_session=sessions.encodeSession({...session,mfaVerified:true})
-  assert.equal(await sessions.getCurrentSession(),null)
+  assert.equal(await sessions.getCurrentSession({requiredModule:"cadastros"}),null)
   assert.equal((await sessions.getCurrentSession({allowFinanceOnly:true})).financeOnly,true)
   u.auth_version=1
   assert.equal(await sessions.getCurrentSession({allowFinanceOnly:true}),null)
@@ -253,4 +253,20 @@ test("Datafy ignora ecos do celular e outros números; pausa impede gravar mensa
       assert.equal((await datafyWebhook(datafyRequest(datafyBody([{field:"messages",value}])))).status,503)
     } finally {globalThis.__authDb=previousDb}
   })
+})
+
+test("licença vigente prevalece sobre cookie; os quatro cenários e revogação são conferidos",async()=>{
+ const u={...user(),totp_enabled_at:new Date().toISOString()}
+ const license={id:u.subscriber_id,module_financeiro:false,module_cadastros:false}
+ globalThis.__authDb=db([u],[],undefined,[license])
+ globalThis.__authCookies={palsys_session:sessions.encodeSession({userId:u.id,email:u.email,role:u.role,subscriberId:u.subscriber_id,clientId:null,displayName:u.full_name,authVersion:0,mfaVerified:true,modules:{financeiro:true,cadastros:true}})}
+ for(const [financeiro,cadastros] of [[false,false],[true,false],[false,true],[true,true]]){
+   Object.assign(license,{module_financeiro:financeiro,module_cadastros:cadastros})
+   const live=await sessions.getCurrentSession({allowFinanceOnly:true})
+   assert.deepEqual(live.modules,{financeiro,cadastros});assert.equal(live.financeOnly,financeiro&&!cadastros)
+   assert.equal(Boolean(await sessions.getCurrentSession({requiredModule:"financeiro"})),financeiro)
+   assert.equal(Boolean(await sessions.getCurrentSession({requiredModule:"cadastros"})),cadastros)
+ }
+ license.module_financeiro=false
+ assert.equal(await sessions.getCurrentSession({requiredModule:"financeiro"}),null)
 })

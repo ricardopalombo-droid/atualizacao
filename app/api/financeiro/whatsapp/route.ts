@@ -14,7 +14,7 @@ function failure(error: unknown) {
 }
 export async function GET(request: Request) {
   try {
-    const session = await getCurrentSession({ allowFinanceOnly: true })
+    const session = await getCurrentSession({ allowFinanceOnly: true, requiredModule: "financeiro" })
     if (!session) return json({ error: "Entre na sua conta para continuar." }, 401)
     const params=new URL(request.url).searchParams
     const workspace = z.string().uuid().parse(params.get("empresa"))
@@ -31,7 +31,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     if (request.headers.get("origin") !== new URL(request.url).origin) return json({ error: "Origem inválida." }, 403)
-    const session = await getCurrentSession({ allowFinanceOnly: true })
+    const session = await getCurrentSession({ allowFinanceOnly: true, requiredModule: "financeiro" })
     if (!session) return json({ error: "Entre na sua conta para continuar." }, 401)
     const raw = await request.text()
     if (raw.length > 2000) return json({ error: "Solicitação muito grande." }, 413)

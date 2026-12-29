@@ -11,7 +11,7 @@ export default async function ClientePadroesPage({
 }: {
   params: Promise<{ id: string }>
 }) {
-  const session = await getCurrentSession()
+  const session = await getCurrentSession({ requiredModule: "cadastros" })
   const resolvedParams = await params
 
   if (!session) {

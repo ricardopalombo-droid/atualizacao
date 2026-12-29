@@ -28,7 +28,7 @@ function getErrorMessage(error: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session?.subscriberId) {
       return Response.json({ ok: false, error: "Assinante não identificado." }, { status: 401 })
@@ -69,7 +69,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session?.subscriberId) {
       return Response.json({ ok: false, error: "Assinante não identificado." }, { status: 401 })

@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     if (raw.length > 500) return json({ error: "Solicitação inválida." }, 400)
     const body = z.object({ code: z.string().trim().min(6).max(20), remember: z.boolean().default(false) }).parse(JSON.parse(raw))
     const result = await finishMfa((await cookies()).get(MFA_COOKIE)?.value || "", body.code, body.remember, request.headers.get("user-agent") || "")
-    const response = json({ ok: true, recoveryCodes: result.codes, redirectTo: result.session.financeOnly ? "/financeiro" : "/painel" })
+    const response = json({ ok: true, recoveryCodes: result.codes, redirectTo: "/painel" })
     response.cookies.set(getSessionCookieName(), encodeSession(result.session), { ...options, maxAge: 8 * 60 * 60 })
     response.cookies.set(MFA_COOKIE, "", { ...options, maxAge: 0 })
     if (result.deviceToken) response.cookies.set(DEVICE_COOKIE, result.deviceToken, { ...options, maxAge: 30 * 24 * 60 * 60 })

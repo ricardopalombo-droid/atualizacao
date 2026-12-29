@@ -28,7 +28,7 @@ async function resolveAccess(request: Request, employeeId: string, token?: strin
     return { record, actor: "employee" as const, canManage: record.workflow_status === "convite_enviado" }
   }
 
-  const session = await getCurrentSession()
+  const session = await getCurrentSession({ requiredModule: "cadastros" })
   if (!session || !["subscriber_admin", "client_user"].includes(session.role)) {
     throw new Error("Acesso não autorizado.")
   }

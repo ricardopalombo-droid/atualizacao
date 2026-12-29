@@ -465,6 +465,9 @@ export async function getEmployeeRecordByInviteToken(token: string): Promise<Emp
     return null
   }
 
+  const license = await supabase.from("subscribers").select("module_cadastros").eq("id", employee.subscriber_id).maybeSingle()
+  if (license.error || license.data?.module_cadastros !== true) return null
+
   const { data: dependents, error: dependentsError } = await supabase
     .from("dependents")
     .select("id, relationship_name, cpf, relationship_degree, birth_date, registry_delivery_date, full_payload")

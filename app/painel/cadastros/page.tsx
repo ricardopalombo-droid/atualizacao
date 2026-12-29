@@ -11,7 +11,7 @@ export default async function CadastrosPage({
 }: {
   searchParams?: Promise<{ id?: string; clientId?: string }>
 }) {
-  const session = await getCurrentSession()
+  const session = await getCurrentSession({ requiredModule: "cadastros" })
   const resolvedSearchParams = searchParams ? await searchParams : undefined
 
   if (!session) {

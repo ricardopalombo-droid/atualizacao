@@ -206,7 +206,7 @@ async function listPendingPhoenixQueue(session: Session) {
 
 export async function GET(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })
@@ -417,7 +417,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })

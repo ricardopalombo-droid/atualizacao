@@ -35,7 +35,7 @@ const updateDefaultsPayloadSchema = z.object({
 
 export async function GET(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })
@@ -100,7 +100,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })
@@ -138,7 +138,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })
@@ -175,7 +175,7 @@ export async function PUT(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })
@@ -207,7 +207,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const session = await getCurrentSession()
+    const session = await getCurrentSession({ requiredModule: "cadastros" })
 
     if (!session) {
       return Response.json({ ok: false, error: "Não autenticado." }, { status: 401 })

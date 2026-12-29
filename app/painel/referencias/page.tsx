@@ -5,7 +5,7 @@ import { getCurrentSession } from "@/lib/auth-session"
 import { getSubscriberRecord } from "@/lib/subscriber-repository"
 
 export default async function ReferenciasPage() {
-  const session = await getCurrentSession()
+  const session = await getCurrentSession({ requiredModule: "cadastros" })
 
   if (!session) {
     redirect("/acesso")
