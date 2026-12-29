@@ -2,7 +2,7 @@ import { NextResponse, after } from "next/server"
 import { z } from "zod"
 import { getCurrentSession } from "@/lib/auth-session"
 import { FinanceError } from "@/lib/financeiro/access"
-import { whatsappAction, whatsappStatus, runWhatsappAutomation } from "@/lib/financeiro/whatsapp-repository"
+import { whatsappOrderMessages, whatsappAction, whatsappStatus, runWhatsappAutomation } from "@/lib/financeiro/whatsapp-repository"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
@@ -16,7 +16,13 @@ export async function GET(request: Request) {
   try {
     const session = await getCurrentSession({ allowFinanceOnly: true })
     if (!session) return json({ error: "Entre na sua conta para continuar." }, 401)
-    const workspace = z.string().uuid().parse(new URL(request.url).searchParams.get("empresa"))
+    const params=new URL(request.url).searchParams
+    const workspace = z.string().uuid().parse(params.get("empresa"))
+    if(params.has("pedido")) {
+      const order=z.string().uuid().parse(params.get("pedido"))
+      const before=params.has("antes") ? {at:z.string().datetime({offset:true}).parse(params.get("antes")),id:z.string().uuid().parse(params.get("antesId"))} : undefined
+      return json(await whatsappOrderMessages(session,workspace,order,before))
+    }
     const status = await whatsappStatus(session, workspace)
     after(async () => { try { await runWhatsappAutomation() } catch { console.error("[whatsapp-ai] Processamento pendente.") } })
     return json(status)

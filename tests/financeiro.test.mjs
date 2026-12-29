@@ -181,3 +181,19 @@ test("esquema completo rejeita estado incompleto e hoje tem formato ISO", () => 
   assert.throws(() => stateSchema.parse({ company: {} }))
   assert.match(today(), /^\d{4}-\d{2}-\d{2}$/)
 })
+
+
+test('consulta CNPJ preenche endereço estruturado e IBGE sem inferir tributação',()=>{
+ const c=companyFromCnpj({razao_social:'Empresa teste',logradouro:'Rua das Flores',numero:'20',bairro:'Centro',cep:'12090-000',codigo_municipio_ibge:3554102,municipio:'Taubaté',uf:'SP'},'11222333000181')
+ assert.equal(c.municipalCode,'3554102');assert.equal(c.postalCode,'12090000');assert.equal(c.street,'Rua das Flores');assert.equal(c.number,'20');assert.equal(c.district,'Centro');assert.equal(c.taxRegime,undefined)
+})
+
+
+test('catálogos oficiais contêm municípios e opções selecionáveis de serviço, LC116 e NBS',async()=>{
+ const {readFile}=await import('node:fs/promises')
+ const lists=JSON.parse(await readFile(new URL('../public/fiscal/catalogos-servicos.json',import.meta.url),'utf8'))
+ assert.ok(lists.services.length>300);assert.ok(lists.nbs.length>900);assert.ok(lists.lc116.length>200)
+ assert.equal(lists.services.find(r=>r.code==='170202').lc116,'17.02');assert.ok(lists.lc116.find(r=>r.code==='17.02'));assert.ok(lists.nbs.find(r=>r.code==='118065300'))
+ for(const [key,size] of [['services',6],['nbs',9]]){assert.equal(new Set(lists[key].map(r=>r.code)).size,lists[key].length);assert.ok(lists[key].every(r=>new RegExp('^[0-9]{'+size+'}$').test(r.code) && r.label))}
+ const cities=JSON.parse(await readFile(new URL('../public/fiscal/municipios-ibge.json',import.meta.url),'utf8'));assert.ok(Object.keys(cities).length>5000);assert.equal(cities['3554102'].name,'Taubaté');assert.equal(cities['3549904'].uf,'SP')
+})

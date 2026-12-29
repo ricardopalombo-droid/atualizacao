@@ -21,7 +21,7 @@ A limpeza opera somente na tabela dedicada à homologação, com sessão, escopo
 
 ## Próximo teste: WhatsApp e IA
 
-1. Usar o WhatsApp já vinculado à empresa para enviar `NOVA NOTA` à central PalSys.
+1. Usar o WhatsApp já vinculado à empresa para enviar `PEDIR NOTA` à central PalSys.
 2. Em outra mensagem, pedir uma nota de serviços administrativos sem informar todos os dados.
 3. Conferir se o assistente pede os dados faltantes, especialmente CPF/CNPJ do tomador, valor, competência e vencimento. Responder apenas com os dados reais desejados para o teste.
 4. Conferir o resumo. Corrigir um campo e verificar se o código de confirmação muda. Confirmar somente o resumo revisado com `CONFIRMAR código`.

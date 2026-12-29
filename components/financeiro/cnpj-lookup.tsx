@@ -31,7 +31,7 @@ export function CnpjLookup({ demo, onBusy }: { demo: boolean; onBusy: (busy: boo
       if (normalizeCnpj(document.value) !== cnpj) throw new Error("O CNPJ foi alterado durante a consulta. Consulte novamente.")
       for (const [name, value] of Object.entries(data.company)) {
         const field = form.elements.namedItem(name)
-        if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && typeof value === "string" && value) field.value = value
+        if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && typeof value === "string" && value) { field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })) }
       }
       setMessage("Dados preenchidos. Revise as informações antes de salvar. Campos não retornados foram mantidos.")
     } catch (e) {

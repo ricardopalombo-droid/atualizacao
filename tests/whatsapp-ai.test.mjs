@@ -8,7 +8,7 @@ registerHooks({ resolve(s,c,next) { const local=s.startsWith(".")&&c.parentURL?.
 const ai=await import("../lib/financeiro/whatsapp-ai.ts")
 const model=await import("../lib/financeiro/model.ts")
 const valid=()=>({recipientName:"Cliente Teste",recipientDocument:"11222333000181",recipientEmail:null,recipientAddress:null,description:"Consultoria administrativa",amountCents:550000,competence:"2026-12-28",dueAt:"2027-01-10"})
-const job=()=>({id:"job-1",lease:"lease",bindingId:"binding-1",workspaceId:"workspace-1",tenantKey:"subscriber:one",message:"Preciso de uma nota",senderName:"Pessoa Teste",companyName:"Emitente Teste",conversation:ai.initialConversation()})
+const job=()=>({id:"job-1",lease:"lease",bindingId:"binding-1",orderId:"order-1",workspaceId:"workspace-1",tenantKey:"subscriber:one",message:"Preciso de uma nota",senderName:"Pessoa Teste",companyName:"Emitente Teste",conversation:{...ai.initialConversation(),status:"collecting",orderId:"order-1"}})
 
 test("IA coleta campos faltantes, muda código após correção e exige confirmação exata",async()=>{
  const j=job()
@@ -29,19 +29,19 @@ test("IA coleta campos faltantes, muda código após correção e exige confirma
  assert.equal(confirmed.draft.amountCents,600000);assert.equal(confirmed.conversation.status,"confirmed");assert.equal(confirmed.draft.saleId,"")
  j.conversation=confirmed.conversation
  assert.equal((await ai.prepareAiTurn(j,[])).draft,null)
- j.message="NOVA NOTA";assert.deepEqual((await ai.prepareAiTurn(j,[])).conversation.data,ai.blankNote())
+ j.message="PEDIR NOTA";j.orderId="order-2";assert.deepEqual((await ai.prepareAiTurn(j,[])).conversation.data,ai.blankNote())
 })
 
 test("cancelamento limpa dados; limite de etapas e CPF/CNPJ inválido não criam rascunho",async()=>{
  assert.equal(ai.validRecipientDocument("11222333000181"),true)
  assert.equal(ai.validRecipientDocument("52998224725"),true)
  for(const value of ["00000000000","11111111111111","11222333000182","52998224726",""]) assert.equal(ai.validRecipientDocument(value),false)
- const j=job();j.conversation={...ai.initialConversation(),data:valid()};j.message="CANCELAR"
+ const j=job();j.conversation={...ai.initialConversation(),status:"collecting",orderId:"order-1",data:valid()};j.message="CANCELAR"
  const cancelled=await ai.prepareAiTurn(j,[]);assert.equal(cancelled.conversation.status,"cancelled");assert.deepEqual(cancelled.conversation.data,ai.blankNote())
  j.message="CONFIRMAR QUALQUER";j.conversation=cancelled.conversation;assert.equal((await ai.prepareAiTurn(j,[])).draft,null)
- j.conversation={...ai.initialConversation(),turns:20};j.message="Mais dados"
+ j.conversation={...ai.initialConversation(),status:"collecting",orderId:"order-1",turns:20};j.message="Mais dados"
  assert.match((await ai.prepareAiTurn(j,[],async()=>{throw new Error("Limite deve evitar custo")})).reply,/limite/)
- j.conversation=ai.initialConversation()
+ j.conversation={...ai.initialConversation(),status:"collecting",orderId:"order-1"}
  const invalid=await ai.prepareAiTurn(j,[],async()=>({...valid(),recipientDocument:"123"}));assert.equal(invalid.conversation.status,"collecting");assert.equal(invalid.draft,null)
 })
 
@@ -82,4 +82,18 @@ test("preparar venda usa rascunho confirmado e catálogo local, sem gerar contas
  assert.throws(()=>model.applyCommand(next,command),/já preparado/)
  assert.throws(()=>model.applyCommand(s,{...command,value:{...command.value,contactId:"outside"}}),/tomador/)
  assert.throws(()=>model.applyCommand(s,{...command,value:{...command.value,itemId:"outside"}}),/serviço/)
+})
+
+test('IA fica em silêncio sem PEDIR NOTA, após confirmação/cancelamento e durante atendimento humano',async()=>{
+ const j=job();let calls=0;const never=async()=>{calls++;throw new Error('Não chamar OpenAI')}
+ for(const status of ['idle','human','confirmed','cancelled']){
+  j.conversation={...ai.initialConversation(),status};j.message='Olá, quero conversar sobre outro assunto'
+  const r=await ai.prepareAiTurn(j,[],never);assert.equal(r.reply,'');assert.equal(r.draft,null)
+ }
+ j.conversation=ai.initialConversation();j.message='NOVA NOTA';assert.equal((await ai.prepareAiTurn(j,[],never)).reply,'')
+ j.message='pedir   nota';const started=await ai.prepareAiTurn(j,[],never);assert.equal(started.conversation.status,'collecting');assert.equal(started.conversation.orderId,'order-1')
+ j.conversation={...started.conversation,data:valid(),status:'awaiting',token:'ABC123'};j.message='FALAR COM ATENDENTE'
+ const paused=await ai.prepareAiTurn(j,[],never);assert.equal(paused.conversation.status,'human');assert.equal(paused.conversation.token,null)
+ j.conversation=paused.conversation;j.message='CONFIRMAR ABC123';assert.equal((await ai.prepareAiTurn(j,[],never)).draft,null);assert.equal(calls,0)
+ j.message='PEDIR NOTA';j.orderId='order-2';const other=await ai.prepareAiTurn(j,[],never);assert.equal(other.conversation.orderId,'order-2');assert.deepEqual(other.conversation.data,ai.blankNote())
 })

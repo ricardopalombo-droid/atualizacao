@@ -27,6 +27,10 @@ export function companyFromCnpj(data: Record<string, unknown>, cnpj: string) {
     email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "",
     phone: text("ddd_telefone_1") || text("ddd_telefone_2"),
     address: [text("descricao_tipo_de_logradouro"), text("logradouro"), text("numero"), text("complemento"), text("bairro"), text("cep")].filter(Boolean).join(", ").slice(0, 500),
+    municipalCode: /^\d{7}$/.test(String(data.codigo_municipio_ibge ?? "")) ? String(data.codigo_municipio_ibge) : "",
+    postalCode: text("cep").replace(/\D/g, "").slice(0, 8),
+    street: [text("descricao_tipo_de_logradouro"), text("logradouro")].filter(Boolean).join(" ").slice(0, 500),
+    number: text("numero"), district: text("bairro"), complement: text("complemento"),
     city: text("municipio"),
     state: text("uf", 2),
   }
@@ -52,6 +56,7 @@ export function companyFromCnpja(data: Record<string, unknown>, cnpj: string) {
     cep: address.postalCode,
     municipio: address.city,
     uf: address.state,
+    codigo_municipio_ibge: address.municipalityCode,
   }, cnpj)
 }
 
