@@ -6,7 +6,7 @@ import { resolve, dirname } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 registerHooks({resolve(s,c,next){const local=s.startsWith('.')&&c.parentURL?.startsWith('file:')?resolve(dirname(fileURLToPath(c.parentURL)),s):null;return next(local&&existsSync(local+'.ts')?pathToFileURL(local+'.ts').href:s,c)}})
 const {emptyState,applyCommand,balance,accountBalance,stateSchema}=await import('../lib/financeiro/model.ts')
-const {reconciliationCandidates}=await import('../lib/financeiro/reconciliation.ts')
+const {reconciliationCandidates,unambiguousSuggestion}=await import('../lib/financeiro/reconciliation.ts')
 function fixture(amount=10000,type='receber'){
  let s=applyCommand(emptyState('Empresa teste'),{type:'save',collection:'accounts',value:{id:'bank',name:'Banco teste',type:'banco',openingBalance:0,openingDate:'2026-01-01'}})
  s=applyCommand(s,{type:'bill',value:{bill:{id:'bill',type,description:'Documento teste',amount,issuedAt:'2026-01-01',dueAt:'2026-12-10'}}})
@@ -54,4 +54,51 @@ test('baixa já registrada é sugerida e vinculada sem duplicar pagamento; desfa
  const other={...s.bankEntries[0],accountId:'other'};assert.equal(reconciliationCandidates(s,other).length,0)
  const legacy=structuredClone(s);delete legacy.payments[0].settlementAdjustment;delete legacy.payments[0].adjustmentReason
  assert.equal(stateSchema.parse(legacy).payments[0].settlementAdjustment,0)
+})
+test('arquivar é reversível, não baixa título e bloqueia conciliação de movimento arquivado',()=>{
+ const original=fixture(),s=applyCommand(original,{type:'archive-bank',id:'entry'})
+ assert.ok(s.bankEntries[0].archivedAt);assert.equal(s.payments.length,0);assert.equal(balance(s,s.bills[0]),10000)
+ assert.throws(()=>applyCommand(s,{type:'reconcile',value:{entryId:'entry',billId:'bill'}}),/indisponível/)
+ assert.throws(()=>applyCommand(s,{type:'reconcile-new',value:{entryId:'entry',description:'Outro título'}}),/indisponível/)
+ const restored=applyCommand(s,{type:'restore-bank',id:'entry'});assert.equal(restored.bankEntries[0].archivedAt,'')
+ assert.throws(()=>applyCommand(original,{type:'import-bank',value:[s.bankEntries[0]]}),/arquivamento/)
+ const imported=applyCommand(s,{type:'import-bank',value:[original.bankEntries[0]]});assert.equal(imported.bankEntries[0].archivedAt,s.bankEntries[0].archivedAt)
+ const paid=applyCommand(restored,{type:'reconcile',value:{entryId:'entry',billId:'bill'}})
+ assert.throws(()=>applyCommand(paid,{type:'archive-bank',id:'entry'}),/pendentes/)
+})
+test('novo lançamento e conciliação são atômicos, respeitam direção, categoria e saldo real',()=>{
+ for(const type of ['receber','pagar']){
+  const s=fixture(10000,type);s.bills=[]
+  const next=applyCommand(s,{type:'reconcile-new',value:{entryId:'entry',description:'Tarifa ou recebimento',categoryId:type==='receber'?'servicos':'despesas'}})
+  assert.equal(next.bills.length,1);assert.equal(next.bills[0].type,type);assert.equal(balance(next,next.bills[0]),0);assert.equal(next.payments.length,1)
+  assert.equal(accountBalance(next,'bank'),type==='receber'?10000:-10000);assert.ok(next.bankEntries[0].paymentId)
+  assert.throws(()=>applyCommand(next,{type:'reconcile-new',value:{entryId:'entry',description:'Duplicação'}}),/indisponível/)
+  assert.equal(s.bills.length,0);assert.equal(s.payments.length,0)
+ }
+ const s=fixture();s.bills=[]
+ assert.throws(()=>applyCommand(s,{type:'reconcile-new',value:{entryId:'entry',description:'Categoria errada',categoryId:'despesas'}}),/incompatível/)
+ assert.equal(s.bills.length,0)
+})
+test('lote confirma pares independentes; falha, duplicidade ou diferença não confirmam parte do lote',()=>{
+ let s=fixture()
+ s=applyCommand(s,{type:'bill',value:{bill:{...s.bills[0],id:'bill-2',amount:20000}}})
+ s=applyCommand(s,{type:'import-bank',value:[{...s.bankEntries[0],id:'entry-2',externalId:'other',amount:20000}]})
+ const pairs=[{entryId:'entry',billId:'bill'},{entryId:'entry-2',billId:'bill-2'}]
+ const done=applyCommand(s,{type:'reconcile-batch',value:pairs});assert.equal(done.payments.length,2);assert.equal(done.bankEntries.filter(e=>!e.paymentId).length,0)
+ assert.deepEqual(done.bills.map(b=>balance(done,b)),[0,0]);assert.equal(accountBalance(done,'bank'),30000)
+ assert.throws(()=>applyCommand(s,{type:'reconcile-batch',value:[pairs[0],pairs[0]]}),/única vez/)
+ assert.throws(()=>applyCommand(s,{type:'reconcile-batch',value:[pairs[0],{entryId:'entry-2',billId:'bill'}]}),/única vez/)
+ assert.throws(()=>applyCommand(s,{type:'reconcile-batch',value:[pairs[0],{entryId:'entry-2',billId:'missing'}]}),/Revise/)
+ const changed=structuredClone(s);changed.bills[1].amount=20100
+ assert.throws(()=>applyCommand(changed,{type:'reconcile-batch',value:pairs}),/valores iguais/)
+ assert.equal(s.payments.length,0);assert.equal(s.bankEntries[0].paymentId,'');assert.equal(changed.payments.length,0)
+})
+test('sugestão automática é somente única; empates exigem escolha manual',()=>{
+ let s=fixture(),c=reconciliationCandidates(s,s.bankEntries[0]);assert.equal(unambiguousSuggestion(c).bill.id,'bill')
+ s=applyCommand(s,{type:'bill',value:{bill:{...s.bills[0],id:'another'}}})
+ assert.equal(unambiguousSuggestion(reconciliationCandidates(s,s.bankEntries[0])),undefined)
+ s.bills[0].amount=10100;s.bills[1].amount=10200
+ assert.equal(unambiguousSuggestion(reconciliationCandidates(s,s.bankEntries[0])),undefined)
+ s.bills.pop();assert.equal(unambiguousSuggestion(reconciliationCandidates(s,s.bankEntries[0])).match,'near')
+ s.bills[0].amount=20000;assert.equal(unambiguousSuggestion(reconciliationCandidates(s,s.bankEntries[0])),undefined)
 })

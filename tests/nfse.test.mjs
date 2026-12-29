@@ -29,10 +29,20 @@ const {dpsEmissionTime}=await import("../lib/financeiro/nfse/emission-time.ts")
 const {reserveFreshAttempt}=await import("../lib/financeiro/nfse/retry.ts")
 const {prepareWithoutIm}=await import("../lib/financeiro/nfse/prepare-without-im.ts")
 const {validNfseAccessKey}=await import("../lib/financeiro/nfse/access-key.ts")
+const {planTestHistory}=await import("../lib/financeiro/nfse/test-history.ts")
 const state=()=>{const s=model.emptyState("Emitente teste",document);s.company.municipalRegistration="12345";return s}
 const config=()=>types.fiscalConfigSchema.parse({municipalCode:"3550308",serviceCityCode:"3550308",nationalServiceCode:"170202",specialRegime:"0",issTaxation:"1",issRetention:"1",simplesRegime:"1"})
 const address={municipalCode:"3550308",postalCode:"01001000",street:"Praça & teste",number:"1",district:"Centro",complement:""}
 const source={kind:"draft",id:"draft-test",recipientName:"Cliente & teste",recipientDocument:recipient,recipientEmail:"",description:"Consultoria <teste> & apoio",amount:550000,competence:"2026-12-29",serviceCode:"",municipalServiceCode:"",nbs:""}
+test("limpeza de homologação é reversível, preserva dados e impede ocultar operações incertas",()=>{
+ const attempts=[{id:'one',status:'authorized',updated_at:'before',summary:{address,amount:1000}},{id:'two',status:'prepared',updated_at:'before',summary:{address}}],original=structuredClone(attempts)
+ const changes=planTestHistory(attempts,'archive','user','2026-12-29T10:00:00Z')
+ assert.deepEqual(attempts,original);assert.equal(changes[0].summary.archivedBy,'user');assert.equal(changes[0].status,'authorized');assert.equal(changes[1].status,'superseded')
+ assert.deepEqual(changes[0].summary.address,address);assert.equal(changes[0].summary.amount,1000);assert.equal(changes[0].previousUpdatedAt,'before')
+ const restored=planTestHistory(changes.map(c=>({...c,updated_at:'after'})),'restore','user')
+ assert.equal(restored[0].summary.archivedAt,undefined);assert.equal(restored[0].status,'authorized');assert.equal(restored[1].status,'superseded')
+ for(const status of ['unknown','submitting','preparing'])assert.throws(()=>planTestHistory([{...attempts[0],status}],'archive','user'),/pendente/)
+})
 test("correção E0120 salva sem IM antes de preparar, preserva cadastro/certificado e não transmite",async()=>{
  const c=config(), original=structuredClone(c), preparation={kind:"draft",sourceId:"draft-test",address,requestId:"new-request"}, calls=[]
  let saved

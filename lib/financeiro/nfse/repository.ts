@@ -9,6 +9,7 @@ import { consultDps, transmitDps } from "./transport"
 import { fiscalFingerprint as fingerprint } from "./snapshot"
 import { reserveFreshAttempt } from "./retry"
 import { finishFiscalAttempt } from "./finish-attempt"
+import { planTestHistory } from "./test-history"
 import { fiscalConfigSchema, nationalAddressSchema, NfseError, type FiscalConfig } from "./types"
 
 function check(error: { code?: string; message?: string } | null) {
@@ -30,9 +31,25 @@ export async function nfseStatus(session: AppSession, workspaceId: string) {
   const { db, workspace, settings, tenant } = await scope(session, workspaceId)
   const legacySeries = fiscalConfigSchema.shape.series.safeParse(workspace.state.company.series)
   const config = fiscalConfigSchema.parse(settings?.config || { municipalCode: /^\d{7}$/.test(workspace.state.fiscal.municipalCode) ? workspace.state.fiscal.municipalCode : "", series: legacySeries.success ? legacySeries.data : "1" })
-  const attempts = await db.from("finance_nfse_attempts").select(attemptFields).eq("workspace_id", workspaceId).eq("tenant_key", tenant).order("created_at", { ascending: false }).limit(30)
+  const attempts = await db.from("finance_nfse_attempts").select(attemptFields).eq("workspace_id", workspaceId).eq("tenant_key", tenant).is("summary->>archivedAt", null).order("created_at", { ascending: false }).limit(30)
   check(attempts.error)
-  return { config, nextNumber: String(settings?.next_number || "1"), certificate: settings?.certificate_metadata || null, secureStorageReady: certificateStorageReady(), pendencies: fiscalPendencies(workspace.state, config), attempts: attempts.data || [] }
+  const archived = await db.from("finance_nfse_attempts").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("tenant_key", tenant).not("summary->>archivedAt", "is", null)
+  check(archived.error)
+  return { config, nextNumber: String(settings?.next_number || "1"), certificate: settings?.certificate_metadata || null, secureStorageReady: certificateStorageReady(), pendencies: fiscalPendencies(workspace.state, config), attempts: attempts.data || [], archivedCount: archived.count || 0 }
+}
+export async function changeTestHistory(session: AppSession, workspaceId: string, mode: "archive" | "restore") {
+  const { db, tenant } = await scope(session, workspaceId)
+  let query = db.from("finance_nfse_attempts").select("id,status,updated_at,summary", { count: "exact" }).eq("workspace_id", workspaceId).eq("tenant_key", tenant)
+  query = mode === "archive" ? query.is("summary->>archivedAt", null) : query.not("summary->>archivedAt", "is", null)
+  const selected = await query.limit(500); check(selected.error)
+  if ((selected.count || 0) > 500) throw new NfseError("O histórico excede o limite desta limpeza. Solicite a organização pela PalSys.", 409)
+  const changes = planTestHistory(selected.data || [], mode, session.userId)
+  for (const change of changes) {
+    const result = await db.from("finance_nfse_attempts").update({ summary: change.summary, status: change.status, updated_at: new Date().toISOString() }).eq("workspace_id", workspaceId).eq("tenant_key", tenant).eq("id", change.id).eq("status", change.previousStatus).eq("updated_at", change.previousUpdatedAt).select("id").maybeSingle()
+    check(result.error)
+    if (!result.data) throw new NfseError("Um teste foi alterado durante a limpeza. Atualize o histórico antes de continuar.", 409)
+  }
+  return nfseStatus(session, workspaceId)
 }
 export async function saveNfseSettings(session: AppSession, workspaceId: string, config: FiscalConfig, nextNumber: string, certificate?: { base64: string; password: string }, remove = false) {
   const { db, workspace, tenant, args } = await scope(session, workspaceId)

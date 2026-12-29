@@ -4,7 +4,7 @@ import { getCurrentSession } from "@/lib/auth-session"
 import { FinanceError } from "@/lib/financeiro/access"
 import { parseInvoiceXml } from "@/lib/financeiro/invoice-import"
 import { invoicePrintHtml } from "@/lib/financeiro/invoice-print"
-import { nfseStatus, saveNfseSettings, prepareNfse, executeNfse, nfseXml } from "@/lib/financeiro/nfse/repository"
+import { nfseStatus, saveNfseSettings, prepareNfse, executeNfse, nfseXml, changeTestHistory } from "@/lib/financeiro/nfse/repository"
 import { fiscalConfigSchema, nationalAddressSchema, NfseError } from "@/lib/financeiro/nfse/types"
 
 export const runtime = "nodejs"
@@ -18,6 +18,7 @@ const input = z.discriminatedUnion("action", [
   z.object({ ...common, action: z.literal("prepare"), kind: z.enum(["sale", "draft"]), sourceId: z.string().min(1).max(100), address: nationalAddressSchema, requestId: z.string().uuid() }).strict(),
   z.object({ ...common, action: z.literal("transmit"), attemptId: z.string().uuid(), confirmation: z.literal("EMITIR EM HOMOLOGACAO") }).strict(),
   z.object({ ...common, action: z.literal("consult"), attemptId: z.string().uuid() }).strict(),
+  z.object({ ...common, action: z.literal("test-history"), mode: z.enum(["archive", "restore"]), confirmation: z.literal("HISTORICO DE HOMOLOGACAO") }).strict(),
 ])
 function failure(error: unknown) {
   if (error instanceof NfseError || error instanceof FinanceError) return json({ error: error.message }, error.status)
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
       return json(await saveNfseSettings(session, body.workspaceId, body.config, body.nextNumber, body.certificate, body.removeCertificate))
     }
     if (body.action === "prepare") return json(await prepareNfse(session, body.workspaceId, body.kind, body.sourceId, body.address, body.requestId))
+    if (body.action === "test-history") return json(await changeTestHistory(session, body.workspaceId, body.mode))
     return json(await executeNfse(session, body.workspaceId, body.attemptId, body.action))
   } catch (error) { return failure(error) }
 }

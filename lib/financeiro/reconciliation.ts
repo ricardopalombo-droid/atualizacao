@@ -20,3 +20,11 @@ export function reconciliationCandidates(state: FinanceState, entry: FinanceStat
   const rank = { paid: 0, exact: 1, near: 2, other: 3 }
   return candidates.sort((a, b) => rank[a.match] - rank[b.match] || Math.abs(a.difference) - Math.abs(b.difference) || Math.abs(Date.parse(a.date) - Date.parse(entry.date)) - Math.abs(Date.parse(b.date) - Date.parse(entry.date)) || a.bill.id.localeCompare(b.bill.id))
 }
+
+export function unambiguousSuggestion(candidates: ReturnType<typeof reconciliationCandidates>) {
+  const exact = candidates.filter(c => c.difference === 0)
+  if (exact.length === 1) return exact[0]
+  if (exact.length > 1) return undefined
+  const near = candidates.filter(c => c.match === "near")
+  return near.length === 1 ? near[0] : undefined
+}

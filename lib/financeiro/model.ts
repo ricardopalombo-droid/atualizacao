@@ -17,7 +17,7 @@ export const paymentSchema = z.object({ id, billId: id, accountId: id, amount: m
 const lineSchema = z.object({ itemId: id, description: text.min(2), quantity: z.number().positive().max(1_000_000), unitPrice: money, discount: money.default(0) })
 export const saleSchema = z.object({ id, contactId: id, vendorId: optional, kind: z.enum(["servico", "produto"]), date, competence: date, dueAt: date, installments: z.number().int().min(1).max(60), method: text.default("PIX"), notes: optional, lines: z.array(lineSchema).min(1).max(100), discount: money.default(0), status: z.enum(["rascunho", "confirmada"]).default("rascunho"), total: money.default(0) })
 export const recurrenceSchema = z.object({ id, type: z.enum(["receber", "pagar"]), contactId: optional, description: text.min(2), amount: money.refine(v => v > 0), categoryId: optional, centerId: optional, startAt: date, endAt: z.union([date, z.literal("")]).default(""), day: z.number().int().min(1).max(31), active: z.boolean().default(true) }).refine(v => !v.endAt || v.endAt >= v.startAt, "O término deve ser posterior ao início")
-export const bankEntrySchema = z.object({ id, externalId: id, accountId: id, date, description: text.min(1), amount: z.number().int().min(-100_000_000_000).max(100_000_000_000).refine(v => v !== 0), paymentId: optional })
+export const bankEntrySchema = z.object({ id, externalId: id, accountId: id, date, description: text.min(1), amount: z.number().int().min(-100_000_000_000).max(100_000_000_000).refine(v => v !== 0), paymentId: optional, archivedAt: z.union([z.string().datetime(), z.literal("")]).default("") })
 export const invoicePartySchema = z.object({ document: text.max(20), name: text, email: optional, phone: optional, address: optional, city: optional, state: text.max(2).default(""), postalCode: optional, municipalCode: optional, municipalRegistration: optional })
 export const importedInvoiceSchema = z.object({ id, externalKey: id, kind: z.enum(["nfse", "nfe"]), number: text.min(1).max(20), series: text.max(20).default(""), dpsNumber: text.max(20).default(""), dpsSeries: text.max(20).default(""), issuedAt: date, issuedTime: optional, competence: z.union([date, z.literal("")]).default(""), environment: z.enum(["producao", "homologacao", "desconhecido"]), issuer: invoicePartySchema, recipient: invoicePartySchema, amount: money, netAmount: money.nullable().default(null), description: z.string().max(10000), details: z.record(text).refine(v => Object.keys(v).length <= 80), xml: z.string().min(1).max(200000), fileName: text.max(200) })
 export type ImportedInvoice = z.infer<typeof importedInvoiceSchema>
@@ -148,6 +148,7 @@ export function applyCommand(source: FinanceState, command: Command): FinanceSta
     const entries = z.array(bankEntrySchema).min(1).max(2000).parse(command.value)
     for (const e of entries) {
       if (e.paymentId) throw new Error("Importação não pode conter conciliação")
+      if (e.archivedAt) throw new Error("Importação não pode conter arquivamento")
       if (!s.accounts.some(a => a.id === e.accountId && a.active)) throw new Error("Conta financeira não encontrada ou inativa")
       const before = s.bankEntries.find(old => old.externalId === e.externalId && old.accountId === e.accountId)
       if (before && (before.date !== e.date || before.amount !== e.amount || before.description !== e.description)) throw new Error("Identificador bancário repetido com dados diferentes. Revise o extrato.")
@@ -183,6 +184,26 @@ export function applyCommand(source: FinanceState, command: Command): FinanceSta
     const doc = s.importedInvoices.find(d => d.id === v.invoiceId)
     if (!doc) throw new Error("Nota não encontrada nesta empresa")
     invoiceReceivable(s, doc, v.dueAt, v.amount, v.existingBillId)
+  } else if (command.type === "archive-bank" || command.type === "restore-bank") {
+    const entry = s.bankEntries.find(e => e.id === command.id)
+    if (!entry || entry.paymentId) throw new Error("Somente movimentos pendentes podem ser arquivados ou restaurados")
+    entry.archivedAt = command.type === "archive-bank" ? new Date().toISOString() : ""
+  } else if (command.type === "reconcile-new") {
+    const v = z.object({ entryId: id, description: text.min(2), contactId: optional, categoryId: optional, centerId: optional, document: optional }).parse(command.value)
+    const entry = s.bankEntries.find(e => e.id === v.entryId)
+    if (!entry || entry.paymentId || entry.archivedAt) throw new Error("Movimento indisponível para conciliar")
+    const bill = billSchema.parse({ id: uid(), type: entry.amount > 0 ? "receber" : "pagar", description: v.description, contactId: v.contactId, categoryId: v.categoryId, centerId: v.centerId, document: v.document, amount: Math.abs(entry.amount), issuedAt: entry.date, dueAt: entry.date, method: "Extrato bancário" })
+    checkBill(s, bill); s.bills.push(bill)
+    entry.paymentId = pay(s, { id: uid(), billId: bill.id, accountId: entry.accountId, amount: Math.abs(entry.amount), paidAt: entry.date }).id
+  } else if (command.type === "reconcile-batch") {
+    const items = z.array(z.object({ entryId: id, billId: id, paymentId: optional })).min(1).max(50).parse(command.value)
+    if (new Set(items.map(i => i.entryId)).size !== items.length || new Set(items.map(i => i.billId)).size !== items.length) throw new Error("Cada movimento e lançamento deve aparecer uma única vez no lote")
+    return items.reduce((next, item) => {
+      const entry = next.bankEntries.find(e => e.id === item.entryId), bill = next.bills.find(b => b.id === item.billId)
+      if (!entry || !bill || entry.paymentId || entry.archivedAt || (!item.paymentId && balance(next, bill) !== Math.abs(entry.amount))) throw new Error("O lote aceita apenas pares de valores iguais ainda disponíveis. Revise a seleção")
+      if (item.paymentId && !next.payments.some(p => p.id === item.paymentId && p.billId === item.billId)) throw new Error("Baixa incompatível com o lançamento selecionado")
+      return applyCommand(next, { type: item.paymentId ? "reconcile-existing" : "reconcile", value: item })
+    }, s)
   } else if (command.type === "unreconcile") {
     const entry = s.bankEntries.find(e => e.id === command.id)
     if (!entry?.paymentId) throw new Error("Movimento não conciliado")
@@ -191,11 +212,11 @@ export function applyCommand(source: FinanceState, command: Command): FinanceSta
     const v = z.object({ entryId: id, paymentId: id }).parse(command.value)
     const e = s.bankEntries.find(e => e.id === v.entryId), p = s.payments.find(p => p.id === v.paymentId && !p.reversed)
     const b = s.bills.find(b => b.id === p?.billId)
-    if (!e || e.paymentId || !p || !b || p.accountId !== e.accountId || p.paidAt !== e.date || p.amount !== Math.abs(e.amount) || (e.amount > 0) !== (b.type === "receber") || s.bankEntries.some(e => e.paymentId === p.id)) throw new Error("A baixa existente não corresponde a este movimento ou já foi conciliada")
+    if (!e || e.archivedAt || e.paymentId || !p || !b || p.accountId !== e.accountId || p.paidAt !== e.date || p.amount !== Math.abs(e.amount) || (e.amount > 0) !== (b.type === "receber") || s.bankEntries.some(e => e.paymentId === p.id)) throw new Error("A baixa existente não corresponde a este movimento ou já foi conciliada")
     e.paymentId = p.id
   } else if (command.type === "reconcile") {
     const v = z.object({ entryId: id, billId: id, differenceMode: z.enum(["partial", "settle"]).default("partial"), adjustmentReason: optional }).parse(command.value); const e = s.bankEntries.find(e => e.id === v.entryId); const b = s.bills.find(b => b.id === v.billId)
-    if (!e || !b || e.paymentId) throw new Error("Movimento indisponível para conciliar"); if ((e.amount > 0) !== (b.type === "receber")) throw new Error("Tipo do movimento incompatível")
+    if (!e || !b || e.archivedAt || e.paymentId) throw new Error("Movimento indisponível para conciliar"); if ((e.amount > 0) !== (b.type === "receber")) throw new Error("Tipo do movimento incompatível")
     const remaining = balance(s, b); if (remaining <= 0) throw new Error("Lançamento já quitado");
     const adjustment = v.differenceMode === "settle" ? remaining - Math.abs(e.amount) : 0;
     if (adjustment && v.adjustmentReason.length < 3) throw new Error("Justifique o ajuste da diferença na conciliação");

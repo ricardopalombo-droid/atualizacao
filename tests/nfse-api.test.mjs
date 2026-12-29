@@ -11,7 +11,7 @@ registerHooks({resolve(s,c,next){
  if(s==="@/lib/auth-session")return mock("export async function getCurrentSession(){return globalThis.nfseApiSession}")
  if(s==="@/lib/financeiro/nfse/repository")return mock(`
  const run=(name,args)=>{globalThis.nfseApiCalls.push({name,args});if(globalThis.nfseApiFail)throw new Error('private-credential-must-not-leak');return {ok:true}}
- export const nfseStatus=(...a)=>run('status',a), saveNfseSettings=(...a)=>run('save',a), prepareNfse=(...a)=>run('prepare',a), executeNfse=(...a)=>run('execute',a), nfseXml=(...a)=>run('xml',a);`)
+ export const nfseStatus=(...a)=>run('status',a), saveNfseSettings=(...a)=>run('save',a), prepareNfse=(...a)=>run('prepare',a), executeNfse=(...a)=>run('execute',a), nfseXml=(...a)=>run('xml',a), changeTestHistory=(...a)=>run('history',a);`)
  const local=s.startsWith("@/")?resolve(root,s.slice(2)):s.startsWith(".")&&c.parentURL?.startsWith("file:")?resolve(dirname(fileURLToPath(c.parentURL)),s):null
  return next(local&&existsSync(local+".ts")?pathToFileURL(local+".ts").href:s,c)
 }})
@@ -47,4 +47,11 @@ test('API fiscal preserva a opção explícita de não enviar IM ao salvar',asyn
  globalThis.nfseApiCalls=[]
  const response=await route.POST(request({workspaceId,action:'settings',config:{sendMunicipalRegistration:false},nextNumber:'5',removeCertificate:false}))
  assert.equal(response.status,200);assert.equal(globalThis.nfseApiCalls[0].name,'save');assert.equal(globalThis.nfseApiCalls[0].args[2].sendMunicipalRegistration,false)
+})
+test('limpeza fiscal exige comando explícito, mesma origem e sessão, sem transmissão',async()=>{
+ globalThis.nfseApiCalls=[]
+ assert.equal((await route.POST(request({workspaceId,action:'test-history',mode:'archive'}))).status,400)
+ assert.equal((await route.POST(request({workspaceId,action:'test-history',mode:'archive',confirmation:'HISTORICO DE HOMOLOGACAO'}))).status,200)
+ assert.deepEqual(globalThis.nfseApiCalls.map(c=>c.name),['history']);assert.equal(globalThis.nfseApiCalls[0].args[2],'archive')
+ assert.equal((await route.POST(request({workspaceId,action:'test-history',mode:'restore',confirmation:'HISTORICO DE HOMOLOGACAO'},'https://foreign.invalid'))).status,403)
 })
