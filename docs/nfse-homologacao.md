@@ -1,6 +1,6 @@
-# NFS-e Nacional em homologação
+# NFS-e Nacional: homologação e produção
 
-Implementado em `Configuração fiscal` do Financeiro, por empresa. O sistema prepara e assina a DPS 1.02, valida no XSD oficial, transmite por mTLS à SEFIN de produção restrita e registra o retorno. Não existe endereço de produção no adaptador. `tpAmb=2` é fixo. A configuração fiscal antiga não habilita produção neste fluxo.
+Implementado em `Configuração fiscal` do Financeiro, por empresa. O sistema prepara e assina a DPS 1.02, valida no XSD oficial, transmite por mTLS à SEFIN do ambiente selecionado e registra o retorno. O seletor de ambiente mantém configurações, histórico e numeração separados. Homologação usa `tpAmb=2`; produção usa `tpAmb=1` e o endpoint oficial v2 (`https://sefin.nfse.gov.br/v2`). Trocar o ambiente ou salvar a configuração não transmite notas.
 
 ## Publicação e configuração
 
@@ -18,7 +18,7 @@ Implementado em `Configuração fiscal` do Financeiro, por empresa. O sistema pr
 - O código do serviço cadastrado na venda prevalece sobre o padrão fiscal. Código nacional: 6 dígitos; código municipal: 3 quando exigido; NBS: 9 quando aplicável.
 - Para competências a partir de 2027, o conector exige os campos IBS/CBS. CST, classificação e indicador de operação devem ser conferidos com a contabilidade; o software não determina enquadramento tributário automaticamente.
 - A1 do emitente ou da mesma raiz. e-CPF, A3 e procuração não estão habilitados. A validação local confere o PKCS#12, a chave correspondente, CNPJ, emissor declarado e validade. A cadeia ICP-Brasil e a revogação dependem da validação da SEFIN.
-- A autorização também depende da habilitação/parametrização do município. O primeiro teste com certificado real ainda precisa ser realizado. Testes locais não comprovam aceitação pelo serviço fiscal.
+- A autorização também depende da habilitação/parametrização do município. A homologação real da DPS 6 foi confirmada pelo XML fornecido pelo proprietário (NFS-e 2, tpAmb=2, cStat=100). A transmissão em produção ainda não foi realizada; testes locais não comprovam aceitação em produção.
 - A confirmação do WhatsApp continua salvando um rascunho. A transmissão fiscal exige a confirmação separada no painel.
 
 ## Proteção e recuperação
@@ -53,3 +53,19 @@ A recuperação utiliza somente `GET /dps/{id}` e `GET /nfse/{chave}`. Se a cons
 A finalização pela aplicação valida a chave, revalida o vínculo ativo usando `finance_wa_assert_scope` e grava o resultado com predicados atômicos de empresa, assinante, tentativa, token da operação e estado `submitting`. Isso preserva as proteções da RPC original `finance_nfse_finish`, cuja versão já instalada limita a chave a números. A atualização funciona nas bases existentes, sem executar SQL manual ou ampliar privilégios. Resultado tardio ou token divergente não sobrescreve outra operação. Autorizações e resultados incertos continuam bloqueando reenvio.
 
 A correção foi validada com consultas simuladas e persistência em PGlite. O retorno real da DPS 6 não foi acessado no ambiente local, que não possui credenciais autenticadas da Vercel/Supabase. Após sincronização/publicação, utilizar **Consultar DPS na SEFIN** na tentativa existente. Não preparar nem transmitir outra DPS para recuperar o resultado.
+
+
+## Atualização dos ambientes — 30/12/2026
+
+Antes de liberar produção, executar `supabase/migrations/20261230_nfse_ambientes.sql` no SQL Editor do Supabase **funcionarios** (`huhhezsidzxmnsoknovo`), após a migração fiscal existente. A migração foi validada em PGlite; não foi aplicada à base remota pelo assistente nesta entrega. Não usar o projeto de cobrança/Mercado Pago. A implantação do código sem esta migração mantém homologação disponível e mostra uma instrução de instalação no ambiente de produção.
+
+- O certificado cifrado continua compartilhado pelos dois ambientes da mesma empresa. A migração preserva o certificado e o histórico existente, classifica tentativas antigas como homologação e cria perfis fiscais separados, acessíveis somente pelo servidor.
+- Produção exige o XML da NFS-e própria de produção mais recente **pela data/hora de emissão**, independentemente da ordem de importação. A série DPS é a dessa nota, normalizada numericamente. A sequência começa após a maior DPS importada ou já reservada na mesma série e ambiente. Séries `00023` e `23` representam a mesma série. Notas de terceiros, NF-e e homologação não servem como referência. A falta de DPS na nota mais recente ou séries diferentes sem horário distinguível bloqueiam a preparação para conferência.
+- A tela exibe a nota, data, série e próxima DPS. Os códigos de serviço, município, retenção, regime e percentual total de tributos disponíveis no XML preenchem a configuração para revisão. O percentual do Simples não é convertido em alíquota ISS. O código do serviço da venda continua prevalecendo quando informado, como nas emissões de homologação.
+- A primeira seleção de produção e cada nova nota de referência exigem salvar a configuração. A série e a próxima DPS de produção são calculadas pelo servidor. Reservas atômicas também conferem a referência dentro da transação, impedindo retrocesso e colisões por importação concorrente.
+- Cada emissão real exige marcar a conferência e clicar **Emitir NFS-e em produção**. API e banco exigem `EMITIR EM PRODUCAO`; a confirmação de homologação não serve para produção. A consulta usa apenas GET e confere ambiente, emitente, identificador e conteúdo da DPS original no retorno.
+- O histórico de produção não tem a ação de limpar testes. Limpeza/restauração continuam restritas à homologação no servidor.
+- O cartão do A1 destaca CNPJ e validade. Arquivo e senha aparecem ao cadastrar/substituir; remoção e substituição só são aplicadas ao salvar. Cancelar a alteração preserva o certificado salvo.
+- A confirmação de pedido no WhatsApp continua preparando um rascunho; a seleção de produção não habilita emissão automática por WhatsApp.
+
+Validação local: testes de sequência e concorrência no banco PGlite, isolamento entre ambientes, confirmação por ambiente, XSD da DPS de produção assinada com certificado sintético, retorno/consulta simulados, e compilação da aplicação. Nenhum POST real de produção foi executado.

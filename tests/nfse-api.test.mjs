@@ -26,9 +26,9 @@ test('API fiscal exige sessão e mesma origem antes de qualquer operação',asyn
  assert.equal((await route.POST(request({},'https://foreign.invalid'))).status,403)
  assert.equal(globalThis.nfseApiCalls.length,0)
 })
-test('API fiscal rejeita produção e transmissão sem confirmação específica',async()=>{
+test('API fiscal exige confirmação específica de cada ambiente',async()=>{
  globalThis.nfseApiCalls=[]
- assert.equal((await route.POST(request({workspaceId,action:'settings',config:{environment:'producao'},nextNumber:'1'}))).status,400)
+ assert.equal((await route.POST(request({workspaceId,action:'transmit',attemptId,environment:'producao',confirmation:'EMITIR EM HOMOLOGACAO'}))).status,400)
  assert.equal((await route.POST(request({workspaceId,action:'transmit',attemptId}))).status,400)
  assert.equal((await route.POST(request({workspaceId,action:'transmit',attemptId,confirmation:'sim'}))).status,400)
  assert.equal(globalThis.nfseApiCalls.length,0)
@@ -55,3 +55,12 @@ test('limpeza fiscal exige comando explícito, mesma origem e sessão, sem trans
  assert.deepEqual(globalThis.nfseApiCalls.map(c=>c.name),['history']);assert.equal(globalThis.nfseApiCalls[0].args[2],'archive')
  assert.equal((await route.POST(request({workspaceId,action:'test-history',mode:'restore',confirmation:'HISTORICO DE HOMOLOGACAO'},'https://foreign.invalid'))).status,403)
 })
+
+ test('API encaminha ambiente de produção sem iniciar envio pela consulta de status',async()=>{
+  globalThis.nfseApiCalls=[]
+  assert.equal((await route.GET(new Request(url+'?empresa='+workspaceId+'&environment=producao'))).status,200)
+  assert.equal(globalThis.nfseApiCalls[0].name,'status');assert.equal(globalThis.nfseApiCalls[0].args[2],'producao')
+  assert.equal((await route.POST(request({workspaceId,action:'transmit',attemptId,environment:'producao',confirmation:'EMITIR EM PRODUCAO'}))).status,200)
+  assert.deepEqual(globalThis.nfseApiCalls[1].args.slice(3),['transmit','producao','EMITIR EM PRODUCAO'])
+  assert.equal((await route.POST(request({workspaceId,action:'transmit',attemptId,environment:'homologacao',confirmation:'EMITIR EM PRODUCAO'}))).status,400)
+ })

@@ -100,7 +100,8 @@ test("nova preparação substitui só rejeição definitiva; não repete pedido 
 })
 test("snapshot fiscal preserva DPS já preparada após reordenação JSONB do endereço",()=>{
  const normalized=types.nationalAddressSchema.parse(address), settings={config:config(),company:state().company}, certificate="test-certificate-fingerprint"
- const legacy=(a)=>createHash("sha256").update(JSON.stringify({source,address:a,config:settings,certificate})).digest("hex")
+ const legacyConfig={...settings.config};delete legacyConfig.productionReferenceKey
+ const legacy=(a)=>createHash("sha256").update(JSON.stringify({source,address:a,config:{...settings,config:legacyConfig},certificate})).digest("hex")
  const stored=JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(normalized).sort(([a],[b])=>a.length-b.length||a.localeCompare(b)))))
  assert.notEqual(legacy(normalized),legacy(stored),"Reproduz o falso conflito anterior")
  assert.equal(fiscalFingerprint(source,stored,settings,certificate),legacy(normalized),"DPS existente continua válida sem trocar seu hash ou XML")
@@ -142,8 +143,8 @@ test("DPS 1.02 assinada passa no XSD oficial e a assinatura verifica o conteúdo
  const tampered=xml.replace("5500.00","5501.00"), second=new SignedXml({publicCert:cert.certPem,getCertFromKeyInfo:()=>null});second.loadSignature(node);assert.equal(second.checkSignature(tampered),false)
  await assert.rejects(dps.validateDps(xml.replace("<tpAmb>2</tpAmb>","<tpAmb>9</tpAmb>")),/esquema oficial/)
 })
-test("DPS bloqueia produção, outros regimes e IBS/CBS incompleto; valores são centavos",async()=>{
- assert.throws(()=>types.fiscalConfigSchema.parse({...config(),environment:"producao"}))
+test("DPS valida ambientes, bloqueia outros regimes e IBS/CBS incompleto; valores são centavos",async()=>{
+ assert.equal(types.fiscalConfigSchema.parse({...config(),environment:"producao"}).environment,"producao")
  assert.throws(()=>dps.buildDps({...state(),company:{...state().company,taxRegime:"real"}},config(),source,address,"1"),/regime normal/)
  assert.throws(()=>dps.buildDps(state(),config(),{...source,competence:"2027-01-01"},address,"1"),/IBS\/CBS/)
  assert.throws(()=>dps.buildDps(state(),config(),{...source,recipientDocument:"123"},address,"1"),/CPF\/CNPJ/)
@@ -190,4 +191,32 @@ test("consulta diferencia erro HTTP, erro singular, chave inválida e consulta s
  await assert.rejects(transport.consultDps(credentials,expected,async(route,c,body)=>{paths.push(route);assert.equal(body,undefined);return {status:404,data:{}}}),/HTTP 404.*Não é feito reenvio/)
  assert.deepEqual(paths,[`/dps/${built.id}`,`/dps/${built.id.slice(3)}`])
  await assert.rejects(transport.consultDps(credentials,{...expected,dpsId:'invalid'},async()=>{throw new Error('Não deve consultar')}),/Identificador/)
+})
+
+const {productionReference,productionConfig}=await import('../lib/financeiro/nfse/production-reference.ts')
+test('produção usa a nota própria mais recente, mantém a série e preenche os dados disponíveis',()=>{
+ const make=(key,number,series,date,other={})=>model.importedInvoiceSchema.parse({id:key,externalKey:key,kind:'nfse',number:'14',dpsNumber:number,dpsSeries:series,issuedAt:date,environment:'producao',issuer:{name:'Emitente',document,municipalCode:'3550308',municipalRegistration:'123'},recipient:{name:'Tomador',document:recipient},amount:1000,description:'Serviços',details:{serviceCode:'170202',nbs:'118065300',simplesRegime:'1',specialRegime:'0',issTaxType:'1',issWithheld:'1',simplesRate:'6.00'},xml:'<NFSe><infNFSe><DPS><infDPS><cLocEmi>3550308</cLocEmi><serv><locPrest><cLocPrestacao>3554102</cLocPrestacao></locPrest></serv></infDPS></DPS></infNFSe></NFSe>',fileName:'test.xml',...other})
+ const old=make('old','100','00001','2026-11-01'),latest=make('latest','27','00023','2026-12-18'),bigger=make('same-series','29','23','2026-12-17'),s=state()
+ s.importedInvoices=[latest,old,bigger,make('foreign','999','9','2026-12-30',{issuer:{name:'Outro',document:'33000167000101'}}),make('test','999','9','2026-12-31',{environment:'homologacao'})]
+ const original=structuredClone(s),ref=productionReference(s);assert.deepEqual(s,original)
+ assert.equal(ref.key,'latest');assert.equal(ref.series,'23');assert.equal(ref.nextNumber,'30')
+ const c=productionConfig(config(),ref);assert.equal(c.environment,'producao');assert.equal(c.serviceCityCode,'3554102');assert.equal(c.nbs,'118065300');assert.equal(c.totalTaxRate,'6.00');assert.equal(c.productionReferenceKey,'latest')
+ assert.equal(productionConfig({...c,issRate:'2.00'},ref).issRate,'2.00')
+ s.importedInvoices.push(make('ambiguous','2','2','2026-12-18'));assert.throws(()=>productionReference(s),/séries diferentes/)
+ s.importedInvoices=[latest,make('missing','','','2026-12-31')];assert.throws(()=>productionReference(s),/mais recente/)
+ assert.equal(productionReference(state()),null)
+})
+test('produção: XML com tpAmb 1, destino oficial v2 e recuperação apenas por GET; rejeita conteúdo diferente',async()=>{
+ const c={...config(),environment:'producao'},built=dps.buildDps(state(),c,source,address,'28'),cert=certs.inspectCertificate(pfx,'test-pass',document)
+ assert.match(built.xml,/<tpAmb>1<\/tpAmb>/);await dps.validateDps(dps.signDps(built.xml,cert.privateKey,cert.certPem))
+ assert.equal(transport.nationalEndpoint('producao'),'https://sefin.nfse.gov.br/v2')
+ assert.equal(transport.nationalEndpoint('homologacao'),types.HOMOLOGATION_URL)
+ const key='1'.repeat(50),xml=`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${key}"><nNFSe>28</nNFSe><dhProc>2026-12-29T12:00:00Z</dhProc><emit><CNPJ>${document}</CNPJ><xNome>Emitente</xNome></emit><valores><vLiq>5500.00</vLiq></valores>${built.xml.replace(/^<\?xml[^>]*>/,'')}</infNFSe></NFSe>`
+ const data={chaveAcesso:key,nfseXmlGZipB64:gzipSync(xml).toString('base64')},expected={dpsId:built.id,document,environment:'producao',requestXml:built.xml},credentials={pfx,password:'test-pass'}
+ assert.equal(transport.authorizedXml(data,expected).number,'28')
+ assert.throws(()=>transport.authorizedXml({...data,nfseXmlGZipB64:gzipSync(xml.replace('<vServ>5500.00</vServ>','<vServ>10.00</vServ>')).toString('base64')},expected),/dados diferentes/)
+ assert.throws(()=>transport.authorizedXml(data,{...expected,environment:'homologacao'}),/não corresponde/)
+ let posts=0;await assert.rejects(transport.transmitDps(built.xml,credentials,{...expected,environment:'homologacao'},async()=>{posts++}),/ambiente/);assert.equal(posts,0)
+ const calls=[];assert.equal((await transport.consultDps(credentials,expected,async(route,c,body)=>{calls.push(route);assert.equal(body,undefined);return {status:200,data:route.startsWith('/dps/')?{chaveAcesso:key}:data}})).status,'authorized')
+ assert.deepEqual(calls,[`/dps/${built.id}`,`/nfse/${key}`])
 })

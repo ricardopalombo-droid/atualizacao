@@ -6,5 +6,10 @@ export function fiscalFingerprint(source: unknown, address: unknown, config: unk
   // property order; parse it again on retrieval to reproduce the same snapshot.
   // Keep the original serialization so already prepared DPS remain compatible.
   const normalizedAddress = nationalAddressSchema.parse(address)
+  const snapshot = config as { config?: { environment?: string; productionReferenceKey?: string } } | null
+  if (snapshot?.config?.environment === "homologacao" && snapshot.config.productionReferenceKey === "") {
+    const { productionReferenceKey: _reference, ...legacy } = snapshot.config
+    config = { ...snapshot, config: legacy }
+  }
   return createHash("sha256").update(JSON.stringify({ source, address: normalizedAddress, config, certificate })).digest("hex")
 }

@@ -5,7 +5,7 @@ import { FinanceError } from "@/lib/financeiro/access"
 import { parseInvoiceXml } from "@/lib/financeiro/invoice-import"
 import { invoicePrintHtml } from "@/lib/financeiro/invoice-print"
 import { nfseStatus, saveNfseSettings, prepareNfse, executeNfse, nfseXml, changeTestHistory } from "@/lib/financeiro/nfse/repository"
-import { fiscalConfigSchema, nationalAddressSchema, NfseError } from "@/lib/financeiro/nfse/types"
+import { fiscalEnvironmentSchema, fiscalConfigSchema, nationalAddressSchema, NfseError } from "@/lib/financeiro/nfse/types"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -15,9 +15,9 @@ const json = (value: unknown, status = 200) => NextResponse.json(value, { status
 const common = { workspaceId: z.string().uuid() }
 const input = z.discriminatedUnion("action", [
   z.object({ ...common, action: z.literal("settings"), config: fiscalConfigSchema, nextNumber: z.string().regex(/^[1-9]\d{0,14}$/), certificate: z.object({ base64: z.string().min(4).max(342000).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/), password: z.string().max(500) }).strict().optional(), removeCertificate: z.boolean().default(false) }).strict(),
-  z.object({ ...common, action: z.literal("prepare"), kind: z.enum(["sale", "draft"]), sourceId: z.string().min(1).max(100), address: nationalAddressSchema, requestId: z.string().uuid() }).strict(),
-  z.object({ ...common, action: z.literal("transmit"), attemptId: z.string().uuid(), confirmation: z.literal("EMITIR EM HOMOLOGACAO") }).strict(),
-  z.object({ ...common, action: z.literal("consult"), attemptId: z.string().uuid() }).strict(),
+  z.object({ ...common, action: z.literal("prepare"), environment: fiscalEnvironmentSchema.default("homologacao"), kind: z.enum(["sale", "draft"]), sourceId: z.string().min(1).max(100), address: nationalAddressSchema, requestId: z.string().uuid() }).strict(),
+  z.object({ ...common, action: z.literal("transmit"), environment: fiscalEnvironmentSchema.default("homologacao"), attemptId: z.string().uuid(), confirmation: z.enum(["EMITIR EM HOMOLOGACAO","EMITIR EM PRODUCAO"]) }).strict(),
+  z.object({ ...common, action: z.literal("consult"), environment: fiscalEnvironmentSchema.default("homologacao"), attemptId: z.string().uuid() }).strict(),
   z.object({ ...common, action: z.literal("test-history"), mode: z.enum(["archive", "restore"]), confirmation: z.literal("HISTORICO DE HOMOLOGACAO") }).strict(),
 ])
 function failure(error: unknown) {
@@ -30,10 +30,10 @@ export async function GET(request: Request) {
     const session = await getCurrentSession({ allowFinanceOnly: true })
     if (!session) return json({ error: "Entre novamente para acessar a configuração fiscal." }, 401)
     const params = new URL(request.url).searchParams, workspace = z.string().uuid().parse(params.get("empresa"))
-    if (!params.has("xml")) return json(await nfseStatus(session, workspace))
+    if (!params.has("xml")) return json(await nfseStatus(session, workspace, fiscalEnvironmentSchema.parse(params.get("environment") || "homologacao")))
     const id = z.string().uuid().parse(params.get("xml")), xml = await nfseXml(session, workspace, id)
-    if (params.get("print") === "1") return new NextResponse(invoicePrintHtml(parseInvoiceXml(xml, "nfse-homologacao.xml")), { headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'" } })
-    return new NextResponse(xml, { headers: { ...headers, "Content-Type": "application/xml; charset=utf-8", "Content-Disposition": `attachment; filename="nfse-homologacao-${id}.xml"` } })
+    if (params.get("print") === "1") return new NextResponse(invoicePrintHtml(parseInvoiceXml(xml, "nfse.xml")), { headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'" } })
+    return new NextResponse(xml, { headers: { ...headers, "Content-Type": "application/xml; charset=utf-8", "Content-Disposition": `attachment; filename="nfse-${id}.xml"` } })
   } catch (error) { return failure(error) }
 }
 export async function POST(request: Request) {
@@ -51,8 +51,9 @@ export async function POST(request: Request) {
       if (body.certificate && body.removeCertificate) return json({ error: "Escolha enviar ou remover o certificado." }, 400)
       return json(await saveNfseSettings(session, body.workspaceId, body.config, body.nextNumber, body.certificate, body.removeCertificate))
     }
-    if (body.action === "prepare") return json(await prepareNfse(session, body.workspaceId, body.kind, body.sourceId, body.address, body.requestId))
+    if (body.action === "prepare") return json(await prepareNfse(session, body.workspaceId, body.kind, body.sourceId, body.address, body.requestId, body.environment))
     if (body.action === "test-history") return json(await changeTestHistory(session, body.workspaceId, body.mode))
-    return json(await executeNfse(session, body.workspaceId, body.attemptId, body.action))
+    if (body.action === "transmit" && body.confirmation !== (body.environment === "producao" ? "EMITIR EM PRODUCAO" : "EMITIR EM HOMOLOGACAO")) return json({error:"Confirme a emissão no ambiente selecionado."},400)
+    return json(await executeNfse(session, body.workspaceId, body.attemptId, body.action, body.environment, body.action === "transmit" ? body.confirmation : ""))
   } catch (error) { return failure(error) }
 }

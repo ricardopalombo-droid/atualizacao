@@ -1,10 +1,14 @@
 import { z } from "zod"
 export const HOMOLOGATION_URL = "https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional"
+export const PRODUCTION_URL = "https://sefin.nfse.gov.br/v2"
+export const fiscalEnvironmentSchema = z.enum(["homologacao", "producao"])
+export type FiscalEnvironment = z.infer<typeof fiscalEnvironmentSchema>
 export const NFSE_NAMESPACE = "http://www.sped.fazenda.gov.br/nfse"
 const optional = z.string().trim().max(500).default("")
 const code = (length: number) => z.string().trim().refine(v => !v || new RegExp(`^\\d{${length}}$`).test(v), "Código inválido").default("")
 export const fiscalConfigSchema = z.object({
-  environment: z.literal("homologacao").default("homologacao"), municipalCode: code(7), serviceCityCode: code(7),
+  environment: fiscalEnvironmentSchema.default("homologacao"), municipalCode: code(7), serviceCityCode: code(7),
+  productionReferenceKey: z.string().max(100).default(""),
   sendMunicipalRegistration: z.boolean().default(true),
   series: z.string().regex(/^(?:[0-9]{1,4}|[0-8][0-9]{4})$/).default("1").transform(v => String(Number(v))),
   nationalServiceCode: code(6), municipalServiceCode: z.string().regex(/^\d{0,3}$/).default(""), nbs: code(9),
