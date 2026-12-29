@@ -1,6 +1,6 @@
 # Consultas de cadastro e referências fiscais
 
-Clientes e fornecedores usam o mesmo botão de busca CNPJ das empresas. A consulta preenche apenas os campos retornados, incluindo endereço estruturado e código IBGE quando disponível. Campos ausentes permanecem para revisão manual; CPF não é consultado por esse serviço. Nenhum regime ou percentual de imposto é inferido da consulta.
+Clientes e fornecedores usam o mesmo botão de busca CNPJ das empresas. A consulta preenche apenas os campos retornados, incluindo endereço estruturado e código IBGE quando disponível. Quando a fonte retorna cidade e UF sem o código IBGE, a consulta completa o código usando uma correspondência exata e única na lista local oficial. Não usa código SIAFI como IBGE nem procura municípios por aproximação. Campos ausentes permanecem para revisão manual; CPF não é consultado por esse serviço. Nenhum regime ou percentual de imposto é inferido da consulta.
 
 Os campos de município de clientes/fornecedores e configuração fiscal permitem buscar nome, UF ou código IBGE, selecionando o código de sete dígitos. Usa a lista local de `public/fiscal/municipios-ibge.json`, também utilizada pelo DANFSe. Fonte: [API oficial do IBGE](https://servicodados.ibge.gov.br/api/docs/localidades).
 

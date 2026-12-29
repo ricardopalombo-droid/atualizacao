@@ -33,7 +33,10 @@ export function CnpjLookup({ demo, onBusy }: { demo: boolean; onBusy: (busy: boo
         const field = form.elements.namedItem(name)
         if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && typeof value === "string" && value) { field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })) }
       }
-      setMessage("Dados preenchidos. Revise as informações antes de salvar. Campos não retornados foram mantidos.")
+      const municipality = form.elements.namedItem("municipalCode")
+      setMessage(municipality && !data.company.municipalCode
+        ? "Dados preenchidos. O município não foi identificado com segurança; use Buscar no campo Município para selecioná-lo. Revise antes de salvar."
+        : "Dados preenchidos, incluindo o município quando identificado. Revise antes de salvar. Campos não retornados foram mantidos.")
     } catch (e) {
       if (current.signal.aborted) return
       setError(true); setMessage(e instanceof Error ? e.message : "Consulta indisponível. Preencha os dados manualmente.")

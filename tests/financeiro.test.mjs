@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { emptyState, applyCommand, balance, accountBalance, addMonths, saleTotal, today, stateSchema } from "../lib/financeiro/model.ts"
-import { normalizeCnpj, validNumericCnpj, companyFromCnpj, lookupCompanyByCnpj } from "../lib/financeiro/cnpj.ts"
+import { normalizeCnpj, validNumericCnpj, companyFromCnpj, lookupCompanyByCnpj, municipalityFromCity } from "../lib/financeiro/cnpj.ts"
 
 const lookupDocument = "33000167000101"
 const fallbackCompany = { taxId: lookupDocument, company: { legalName: "Empresa alternativa" }, address: { street: "Rua de teste", number: "10", city: "São Paulo", state: "SP", postalCode: "01001000" }, phones: [{ number: "+551130000000" }], emails: [{ address: "contato@example.com" }] }
@@ -196,4 +196,20 @@ test('catálogos oficiais contêm municípios e opções selecionáveis de servi
  assert.equal(lists.services.find(r=>r.code==='170202').lc116,'17.02');assert.ok(lists.lc116.find(r=>r.code==='17.02'));assert.ok(lists.nbs.find(r=>r.code==='118065300'))
  for(const [key,size] of [['services',6],['nbs',9]]){assert.equal(new Set(lists[key].map(r=>r.code)).size,lists[key].length);assert.ok(lists[key].every(r=>new RegExp('^[0-9]{'+size+'}$').test(r.code) && r.label))}
  const cities=JSON.parse(await readFile(new URL('../public/fiscal/municipios-ibge.json',import.meta.url),'utf8'));assert.ok(Object.keys(cities).length>5000);assert.equal(cities['3554102'].name,'Taubaté');assert.equal(cities['3549904'].uf,'SP')
+})
+
+
+test('busca CNPJ resolve IBGE por cidade e UF quando o provedor não devolve o código',async()=>{
+ const result=await lookupCompanyByCnpj(lookupDocument,async()=>Response.json({cnpj:lookupDocument,razao_social:'Tomador teste',municipio:'TAUBATE',uf:'SP',codigo_municipio:'7183'}))
+ assert.equal(result.company.municipalCode,'3554102')
+ const explicit=await lookupCompanyByCnpj(lookupDocument,async()=>Response.json({cnpj:lookupDocument,razao_social:'Tomador teste',municipio:'Taubaté',uf:'SP',codigo_municipio_ibge:'3554102'}))
+ assert.equal(explicit.company.municipalCode,'3554102')
+})
+test('município exige correspondência única e UF correta, sem aproximação nem confundir código SIAFI',()=>{
+ const rows={'3554102':{name:'Taubaté',uf:'SP'},'1234567':{name:'Taubaté',uf:'MG'}}
+ assert.equal(municipalityFromCity('  taubate ','sp',rows),'3554102')
+ assert.equal(municipalityFromCity('Taubaté','RJ',rows),'')
+ assert.equal(municipalityFromCity('Taubat','SP',rows),'')
+ assert.equal(municipalityFromCity('Taubaté','',rows),'')
+ assert.equal(municipalityFromCity('Taubaté','SP',{...rows,'7654321':{name:'TAUBATÉ',uf:'SP'}}),'')
 })

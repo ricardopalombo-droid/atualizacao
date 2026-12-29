@@ -67,6 +67,14 @@ export class CnpjLookupError extends Error {
 
 type CnpjFetch = (url: string, init: RequestInit) => Promise<Response>
 
+export function municipalityFromCity(city: string, state: string, municipalities: Record<string, { name: string; uf: string }>) {
+  const normalize = (v: string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'").trim().replace(/\s+/g, " ").toUpperCase()
+  const name = normalize(city), uf = state.trim().toUpperCase()
+  if (!name || !/^[A-Z]{2}$/.test(uf)) return ""
+  const matches = Object.entries(municipalities).filter(([code, row]) => /^\d{7}$/.test(code) && row.uf === uf && normalize(row.name) === name)
+  return matches.length === 1 ? matches[0][0] : ""
+}
+
 export async function lookupCompanyByCnpj(value: string, fetcher: CnpjFetch = fetch, timeoutMs = 5000) {
   const cnpj = normalizeCnpj(value)
   if (!validNumericCnpj(cnpj)) throw new CnpjLookupError("Informe um CNPJ numérico válido com 14 dígitos. A consulta atende somente CNPJ numérico.", 400)
@@ -90,6 +98,12 @@ export async function lookupCompanyByCnpj(value: string, fetcher: CnpjFetch = fe
       if (normalizeCnpj(String(data[provider.documentKey] ?? "")) !== cnpj) throw new Error("Company mismatch")
       const company = provider.map(data, cnpj)
       if (company.name.length < 2) throw new Error("Missing company name")
+      // Some sources return city/UF without the IBGE field. Resolve only an
+      // exact, unique match in the same official list used by the form picker.
+      if (!company.municipalCode && company.city && company.state) {
+        const { default: municipalities } = await import("../../public/fiscal/municipios-ibge.json", { with: { type: "json" } })
+        company.municipalCode = municipalityFromCity(company.city, company.state, municipalities)
+      }
       return { company, source: provider.name }
     } catch {
       status = 503
